@@ -56,8 +56,9 @@ if(APPLE)
     # Xcode: Disable automatic build scheme generation globally.
     set(CMAKE_XCODE_GENERATE_SCHEME OFF)
 
-    # TODO: add universal binary support once tensorflow is supported on arm.
-    set(CMAKE_OSX_ARCHITECTURES x86_64 CACHE INTERNAL "")
+    if(NOT CMAKE_OSX_ARCHITECTURES)
+        set(CMAKE_OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}" CACHE STRING "macOS build architecture(s)")
+    endif()
     if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
         set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version")
     endif()
@@ -74,8 +75,8 @@ if(APPLE)
         endif()
     endif()
 
-    # Automatically copy plugins post build on OSX.
-    set(DDSP_COPY_PLUGIN TRUE)
+    # Allow callers to opt in to copying built plugins into ~/Library/Audio/Plug-Ins.
+    option(DDSP_COPY_PLUGIN "Copy built plugins into system plugin directories after build" OFF)
 
     # XNNPACK is incompatible with Xcode, use it only during development.
     # Build with CMake or Ninja for release.
@@ -85,6 +86,5 @@ if(APPLE)
 elseif(WIN32)
     # Static linking on Windows.
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    # Manually copy the plugins post build on Windows.
-    set(DDSP_COPY_PLUGIN FALSE)
+    option(DDSP_COPY_PLUGIN "Copy built plugins into system plugin directories after build" OFF)
 endif()
