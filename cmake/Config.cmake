@@ -58,7 +58,9 @@ if(APPLE)
 
     # TODO: add universal binary support once tensorflow is supported on arm.
     set(CMAKE_OSX_ARCHITECTURES x86_64 CACHE INTERNAL "")
-    set(CMAKE_OSX_DEPLOYMENT_TARGET 10.14)
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version")
+    endif()
 
     # Automatically copy plugins post build on OSX.
     set(DDSP_COPY_PLUGIN TRUE)
