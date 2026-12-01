@@ -59,6 +59,12 @@ target_compile_definitions(tensorflow-lite PUBLIC
 if(APPLE)
     target_compile_options(tensorflow-lite PUBLIC -stdlib=libc++)
 endif()
+# Exclude unused TFLite experimental model_building.cc which fails to compile under MSVC (C2248).
+get_target_property(_tflite_sources tensorflow-lite SOURCES)
+if(_tflite_sources)
+    list(FILTER _tflite_sources EXCLUDE REGEX "model_building\\.cc$")
+    set_target_properties(tensorflow-lite PROPERTIES SOURCES "${_tflite_sources}")
+endif()
 
 # ------------------------- DDSP Binary Assets ------------------------ #
 
