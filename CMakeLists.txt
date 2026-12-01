@@ -14,6 +14,12 @@
 
 cmake_minimum_required(VERSION 3.15)
 
+# Allow legacy fetched third-party dependencies (e.g. FP16/psimd) to configure cleanly under CMake 4.x.
+if(NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
+    set(CMAKE_POLICY_VERSION_MINIMUM "3.5" CACHE STRING "Minimum CMake policy version for third-party dependencies")
+endif()
+set(ENV{CMAKE_POLICY_VERSION_MINIMUM} "${CMAKE_POLICY_VERSION_MINIMUM}")
+
 include(cmake/Config.cmake)
 include(cmake/FileList.cmake)
 include(cmake/Util.cmake)
@@ -142,7 +148,8 @@ set(DDSP_UNIT_TEST_TARGET DDSPUnitTestRunner)
 include(FetchContent)
 FetchContent_Declare(
   googletest
-  URL https://github.com/google/googletest/archive/609281088cfefc76f9d0ce82e1ff6c30cc3591e5.zip
+  URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.zip
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
