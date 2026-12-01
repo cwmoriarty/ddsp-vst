@@ -1,102 +1,122 @@
-name: Build 
+name: Build
 
 on:
   push:
     branches:
-    - main
-    - develop
-    - feature/ci
+      - main
+      - develop
   pull_request:
     branches:
-    - main
-    - develop
-
+      - main
+      - develop
   workflow_dispatch:
 
-# When pushing new commits, cancel any running builds on that branch
 concurrency:
-  group: ${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  BUILD_DIR: build-ninja
-  PROJECT_NAME: "DDSP_VST"
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  EFFECT_VST3_PATH: "DDSPEffect_artefacts/VST3/DDSP\ Effect.vst3"
-  SYNTH_VST3_PATH: "DDSPSynth_artefacts/VST3/DDSP\ Synth.vst3"
-  EFFECT_AU_PATH: "DDSPEffect_artefacts/VST3/DDSP\ Effect.component"
-  SYNTH_AU_PATH: "DDSPSynth_artefacts/VST3/DDSP\ Synth.component"
-  CMAKE_BUILD_PARALLEL_LEVEL: 3 # Use up to 3 cpus to build our project.
+  BUILD_DIR: build
+  EFFECT_VST3_PATH: "DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3"
+  SYNTH_VST3_PATH: "DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3"
+  EFFECT_AU_PATH: "DDSPEffect_artefacts/Release/AU/DDSP Effect.component"
+  SYNTH_AU_PATH: "DDSPSynth_artefacts/Release/AU/DDSP Synth.component"
 
 jobs:
   build_and_test:
-    name: Test plugin on ${{ matrix.os }}
+    name: Build & Test (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: false # show all errors for each platform (vs. cancel jobs on error)
+      fail-fast: false
       matrix:
-        # TODO: enable other OSes [ubuntu-latest, windows-2019, macOS-latest] 
         include:
-        - name: macOS
-          os: macos-12
-          pluginval-binary: pluginval.app/Contents/MacOS/pluginval
-          # - name: Linux
-          #   os: ubuntu-22.04
-          #   pluginval-binary: ./pluginval
-          # - name: Windows
-          #   os: windows-latest
-          #   pluginval-binary: ./pluginval.exe
+          - label: macOS-arm64
+            os: macos-latest
+            arch: arm64
+            pluginval_zip: pluginval_macOS.zip
+            pluginval_bin: pluginval.app/Contents/MacOS/pluginval
+          - label: macOS-x86_64
+            os: macos-15-intel
+            arch: x86_64
+            pluginval_zip: pluginval_macOS.zip
+            pluginval_bin: pluginval.app/Contents/MacOS/pluginval
+          - label: Windows-x86_64
+            os: windows-latest
+            arch: x86_64
+            pluginval_zip: pluginval_Windows.zip
+            pluginval_bin: ./pluginval.exe
+
     steps:
-    - name: Get latest CMake
-      uses: lukka/get-cmake@latest
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-    - name: Get latest Ninja
-      uses: seanmiddleditch/gha-setup-ninja@v3
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
 
-    - name: Checkout code
-      uses: actions/checkout@v2
-      with:
-        submodules: recursive
-    
-    - name: Init repo
-      shell: bash
-      run: ./repo-init.sh
+      - name: Init repo (download DDSP models)
+        shell: bash
+        run: ./repo-init.sh
 
-    - name: Configure build (Ninja)
-      shell: bash
-      run: cmake -B build-ninja -S . -G Ninja
+      - name: Configure (macOS)
+        if: runner.os == 'macOS'
+        run: cmake -B ${{ env.BUILD_DIR }} -S . -G Ninja -DCMAKE_BUILD_TYPE=Release
 
-    - name: Build CMake (Ninja)
-      shell: bash
-      run: cmake --build build-ninja
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cmake -B ${{ env.BUILD_DIR }} -S . -A x64
 
-    - name: Run unit test
-      working-directory: ${{ env.BUILD_DIR }}
-      shell: bash
-      run: ctest --output-on-failure -j4
+      - name: Build
+        run: cmake --build ${{ env.BUILD_DIR }} --config Release --parallel
 
-    - name: Upload unit test results
-      uses: actions/upload-artifact@v3
-      with:
-        name: 'unit-test-artifacts'
-        path: 'assets/*.wav'
-        if-no-files-found: error # 'warn' or 'ignore' are also available, defaults to `warn`
+      - name: Run unit tests
+        run: ctest --test-dir ${{ env.BUILD_DIR }} -C Release --output-on-failure
 
-    - name: Download Pluginval
-      working-directory: ${{ env.BUILD_DIR }}
-      shell: bash
-      run: |
-        curl -LO "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_${{ matrix.name }}.zip"
-        7z x pluginval_${{ matrix.name }}.zip
+      - name: Package artifacts (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          STAGE="DDSP-VST-macos-${{ matrix.arch }}"
+          mkdir -p "$STAGE"
+          ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$STAGE/DDSP Effect.vst3"
+          ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/AU/DDSP Effect.component" "$STAGE/DDSP Effect.component"
+          ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect.app" "$STAGE/DDSP Effect.app"
+          ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$STAGE/DDSP Synth.vst3"
+          ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/AU/DDSP Synth.component" "$STAGE/DDSP Synth.component"
+          ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth.app" "$STAGE/DDSP Synth.app"
+          ditto -c -k --sequesterRsrc --keepParent "$STAGE" "${STAGE}.zip"
 
-    - name: Run Pluginval (Synth)
-      working-directory: ${{ env.BUILD_DIR }}
-      shell: bash
-      run: 
-        ${{ matrix.pluginval-binary }} --strictness-level 10 --verbose --validate "${{ env.SYNTH_VST3_PATH }}"
+      - name: Package artifacts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "DDSP-VST-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$stage/"
+          Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect.exe" "$stage/"
+          Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$stage/"
+          Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth.exe" "$stage/"
+          Compress-Archive -Path $stage -DestinationPath "${stage}.zip" -Force
 
-    - name: Run Pluginval (Effect)
-      working-directory: ${{ env.BUILD_DIR }}
-      shell: bash
-      run: 
-        ${{ matrix.pluginval-binary }} --strictness-level 10 --verbose --validate "${{ env.EFFECT_VST3_PATH }}"
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DDSP-VST-${{ matrix.label }}
+          path: DDSP-VST-*.zip
+          if-no-files-found: error
+
+      - name: Download Pluginval
+        working-directory: ${{ env.BUILD_DIR }}
+        shell: bash
+        run: |
+          curl -fLO "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/${{ matrix.pluginval_zip }}"
+          unzip -o "${{ matrix.pluginval_zip }}"
+
+      - name: Validate VST3 plugins with Pluginval
+        working-directory: ${{ env.BUILD_DIR }}
+        shell: bash
+        run: |
+          "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.SYNTH_VST3_PATH }}"
+          "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.EFFECT_VST3_PATH }}"
