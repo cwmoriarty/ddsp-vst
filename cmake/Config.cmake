@@ -62,6 +62,18 @@ if(APPLE)
         set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment version")
     endif()
 
+    if(NOT CMAKE_OSX_SYSROOT)
+        execute_process(
+            COMMAND xcrun --show-sdk-path
+            OUTPUT_VARIABLE DDSP_MACOS_SDK_PATH
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+        if(DDSP_MACOS_SDK_PATH)
+            set(CMAKE_OSX_SYSROOT "${DDSP_MACOS_SDK_PATH}" CACHE PATH "macOS SDK sysroot")
+        endif()
+    endif()
+
     # Automatically copy plugins post build on OSX.
     set(DDSP_COPY_PLUGIN TRUE)
 
