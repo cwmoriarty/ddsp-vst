@@ -2,6 +2,8 @@
 #include <memory>
 
 #include "PluginProcessor.h"
+#include "audio/MidiInputProcessor.h"
+#include "ui/ParamInfo.h"
 #include "util/Constants.h"
 
 #include <gtest/gtest.h>
@@ -220,4 +222,61 @@ TEST (ModelLibraryTest, LoadsBinaryUserModelAndRejectsCorruptFile)
     EXPECT_EQ (customModel.data.getSize(), static_cast<size_t> (BinaryData::Flute_tfliteSize));
     EXPECT_EQ (std::memcmp (customModel.data.getData(), BinaryData::Flute_tflite, BinaryData::Flute_tfliteSize), 0);
     EXPECT_EQ (customModel.timestamp, models.front().timestamp);
+}
+
+TEST (ParamInfoTest, DefaultsWithinRangeAndOutputGainSupportsBoost)
+{
+    bool foundOutputGain = false;
+    for (const auto& [groupName, infos] : getSliderParamsInfo())
+    {
+        for (const auto& info : infos)
+        {
+            EXPECT_LT (info.rangeMin, info.rangeMax) << info.paramID;
+            EXPECT_GE (info.defaultValue, info.rangeMin) << info.paramID;
+            EXPECT_LE (info.defaultValue, info.rangeMax) << info.paramID;
+
+            if (info.paramID == "OutputGain")
+            {
+                foundOutputGain = true;
+                EXPECT_FLOAT_EQ (info.rangeMin, -60.0f);
+                EXPECT_FLOAT_EQ (info.rangeMax, 12.0f);
+                EXPECT_FLOAT_EQ (info.defaultValue, 0.0f);
+            }
+        }
+    }
+    EXPECT_TRUE (foundOutputGain);
+}
+
+TEST (MidiInputProcessorTest, NoteOnOffAndAdsrParameters)
+{
+    ddsp::MidiInputProcessor midi;
+    midi.prepareToPlay (48000.0, 960);
+    midi.setAdsrParameters (0.01f, 0.1f, 0.8f, 0.05f);
+
+    juce::MidiBuffer noteOnBuf;
+    noteOnBuf.addEvent (juce::MidiMessage::noteOn (1, 69, 1.0f), 0);
+    midi.processMidiMessages (noteOnBuf);
+
+    // Repeating unchanged ADSR values must not disrupt the active envelope.
+    midi.setAdsrParameters (0.01f, 0.1f, 0.8f, 0.05f);
+    const auto activeFeatures = midi.getCurrentPredictControlsInput();
+    EXPECT_NEAR (activeFeatures.f0_hz, 440.0f, 1.0f);
+    EXPECT_GT (activeFeatures.loudness_norm, 0.5f);
+
+    // NoteOff for a different note must not release the current note.
+    juce::MidiBuffer otherOffBuf;
+    otherOffBuf.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+    midi.processMidiMessages (otherOffBuf);
+    const auto stillHeld = midi.getCurrentPredictControlsInput();
+    EXPECT_GT (stillHeld.loudness_norm, 0.5f);
+
+    // NoteOff for the active note releases the envelope to silence.
+    juce::MidiBuffer noteOffBuf;
+    noteOffBuf.addEvent (juce::MidiMessage::noteOff (1, 69), 0);
+    midi.processMidiMessages (noteOffBuf);
+
+    ddsp::AudioFeatures releasedFeatures {};
+    for (int i = 0; i < 10; ++i)
+        releasedFeatures = midi.getCurrentPredictControlsInput();
+    EXPECT_NEAR (releasedFeatures.loudness_norm, 0.0f, 1e-4f);
 }

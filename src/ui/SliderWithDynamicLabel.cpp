@@ -72,11 +72,10 @@ void SliderWithDynamicLabel::sliderValueChanged (juce::Slider* slider) { updateL
 void SliderWithDynamicLabel::updateLabel()
 {
     juce::String labelText;
-    // Hack to fix weird bug that shows -0.0f as the initial value.
-    float value = slider->getValue();
-    if (info.paramID.equalsIgnoreCase ("OutputGain"))
+    float value = static_cast<float> (slider->getValue());
+    if (std::abs (value) < 0.005f)
     {
-        value += 0.001f;
+        value = 0.0f;
     }
 
     if (info.isIntParam)
