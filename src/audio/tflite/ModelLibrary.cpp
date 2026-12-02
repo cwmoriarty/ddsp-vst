@@ -28,17 +28,14 @@ limitations under the License.
 namespace ddsp
 {
 
-namespace
-{
-
-bool directoryHasTfliteModels (const juce::File& dir)
+static bool directoryHasTfliteModels (const juce::File& dir)
 {
     if (! dir.isDirectory())
         return false;
     return ! dir.findChildFiles (juce::File::findFiles, false, "*.tflite").isEmpty();
 }
 
-void appendBundleCandidates (const juce::File& baseFile, std::vector<juce::File>& candidates)
+static void appendBundleCandidates (const juce::File& baseFile, std::vector<juce::File>& candidates)
 {
     if (baseFile == juce::File {})
         return;
@@ -59,7 +56,7 @@ void appendBundleCandidates (const juce::File& baseFile, std::vector<juce::File>
     }
 }
 
-void appendAncestorRepoCandidates (const juce::File& startFile, std::vector<juce::File>& candidates)
+static void appendAncestorRepoCandidates (const juce::File& startFile, std::vector<juce::File>& candidates)
 {
     for (juce::File dir = startFile; dir != juce::File {} && ! dir.isRoot(); dir = dir.getParentDirectory())
     {
@@ -68,8 +65,6 @@ void appendAncestorRepoCandidates (const juce::File& startFile, std::vector<juce
             break;
     }
 }
-
-} // namespace
 
 ModelLibrary::ModelLibrary()
 {
@@ -135,8 +130,17 @@ void ModelLibrary::loadBundledModels()
 
     // Preserve canonical ordering so Flute remains index 0 for existing DAW sessions.
     static constexpr std::array<const char*, 11> kCanonicalOrder = {
-        "Flute", "Violin", "Trumpet", "Saxophone", "Bassoon", "Clarinet",
-        "Melodica", "Sitar", "Trombone", "Tuba", "Vowels"
+        "Flute",
+        "Violin",
+        "Trumpet",
+        "Saxophone",
+        "Bassoon",
+        "Clarinet",
+        "Melodica",
+        "Sitar",
+        "Trombone",
+        "Tuba",
+        "Vowels",
     };
 
     std::set<juce::String> loadedFilenames;
