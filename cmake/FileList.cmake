@@ -78,3 +78,8 @@ set(DDSP_TEST_SOURCES
 
     tests/InferencePipeline_Test.cpp
 )
+
+set(DDSP_SYNTH_TEST_SOURCES
+
+    tests/SynthProcessor_Test.cpp
+)

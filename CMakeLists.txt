@@ -189,4 +189,34 @@ set_target_properties(${DDSP_UNIT_TEST_TARGET} PROPERTIES XCODE_GENERATE_SCHEME 
 include(GoogleTest)
 gtest_discover_tests(${DDSP_UNIT_TEST_TARGET})
 
+# -------------------- DDSP Synth Unit Test Runner -------------------- #
+
+set(DDSP_SYNTH_UNIT_TEST_TARGET DDSPSynthUnitTestRunner)
+
+juce_add_console_app(${DDSP_SYNTH_UNIT_TEST_TARGET} PRODUCT_NAME "DDSP Synth Unit Test Runner")
+get_target_property(_synth_test_compile_defs ${DDSP_SYNTH_UNIT_TEST_TARGET} COMPILE_DEFINITIONS)
+if(_synth_test_compile_defs)
+    list(REMOVE_ITEM _synth_test_compile_defs "JUCE_STANDALONE_APPLICATION=1")
+    set_target_properties(${DDSP_SYNTH_UNIT_TEST_TARGET} PROPERTIES COMPILE_DEFINITIONS "${_synth_test_compile_defs}")
+endif()
+target_compile_definitions(${DDSP_SYNTH_UNIT_TEST_TARGET} PRIVATE JucePlugin_Build_Standalone=1)
+target_sources(${DDSP_SYNTH_UNIT_TEST_TARGET} PRIVATE ${DDSP_SYNTH_TEST_SOURCES})
+
+target_include_directories(${DDSP_SYNTH_UNIT_TEST_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_features(${DDSP_SYNTH_UNIT_TEST_TARGET} PUBLIC ${DDSP_CXX_STD})
+target_link_libraries(${DDSP_SYNTH_UNIT_TEST_TARGET}
+    PRIVATE
+    gtest_main
+    ${DDSP_SYNTH_TARGET}
+    ${DDSP_PRIVATE_LIBS}
+    PUBLIC
+    ${DDSP_PUBLIC_LIBS}
+)
+juce_generate_juce_header(${DDSP_SYNTH_UNIT_TEST_TARGET})
+regroup_juce_target_sources(${DDSP_SYNTH_UNIT_TEST_TARGET})
+
+set_target_properties(${DDSP_SYNTH_UNIT_TEST_TARGET} PROPERTIES XCODE_GENERATE_SCHEME ON)
+
+gtest_discover_tests(${DDSP_SYNTH_UNIT_TEST_TARGET})
+
 # --------------------------------------------------------------------- #

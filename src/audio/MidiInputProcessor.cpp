@@ -16,6 +16,8 @@ limitations under the License.
 
 #include "audio/MidiInputProcessor.h"
 
+#include <cmath>
+
 namespace ddsp
 {
 
@@ -23,9 +25,16 @@ void MidiInputProcessor::prepareToPlay (double sampleRate, int blockSize)
 {
     jassert (blockSize > 0);
     userHopSize = blockSize;
+    currentSampleRate = sampleRate > 0.0 ? sampleRate : 48000.0;
+
+    noteStackSize = 0;
+    pitchInitialized = false;
+    vibratoPhaseRad = 0.0f;
+    snapGlideToTarget.store (true, std::memory_order_release);
 
     // ADSR.
-    adsr.setSampleRate (sampleRate);
+    adsr.setSampleRate (currentSampleRate);
+    adsr.reset();
     adsrInitialized = false;
 }
 
@@ -33,28 +42,89 @@ void MidiInputProcessor::processMidiMessages (juce::MidiBuffer& midiMessages)
 {
     for (const auto metadata : midiMessages)
     {
-        auto message = metadata.getMessage();
-        const int midiNoteNumber = message.getNoteNumber();
+        const auto message = metadata.getMessage();
 
         if (message.isNoteOn())
         {
-            adsr.noteOn();
+            const int midiNoteNumber = message.getNoteNumber();
+            const float velocity = message.getFloatVelocity();
+            const bool wasEmpty = (noteStackSize == 0);
 
-            // TODO: Add a lock-free message queue to pass midi messages.
+            // Remove existing entry for this note to move it to the top of the stack.
+            for (size_t i = 0; i < noteStackSize; ++i)
+            {
+                if (noteStack[i].noteNumber == midiNoteNumber)
+                {
+                    for (size_t j = i; j + 1 < noteStackSize; ++j)
+                        noteStack[j] = noteStack[j + 1];
+                    --noteStackSize;
+                    break;
+                }
+            }
+
+            if (noteStackSize == kMaxHeldNotes)
+            {
+                for (size_t j = 0; j + 1 < noteStackSize; ++j)
+                    noteStack[j] = noteStack[j + 1];
+                --noteStackSize;
+            }
+
+            noteStack[noteStackSize++] = HeldNote { midiNoteNumber, velocity };
             currentMidiNote.store (static_cast<float> (midiNoteNumber), std::memory_order_release);
-            currentMidiVelocity.store (message.getFloatVelocity(), std::memory_order_release);
+            currentMidiVelocity.store (velocity, std::memory_order_release);
+
+            if (wasEmpty)
+            {
+                snapGlideToTarget.store (true, std::memory_order_release);
+                adsr.noteOn();
+            }
         }
-        if (message.isNoteOff())
+        else if (message.isNoteOff())
         {
-            // Only turn off if the current note is turned off.
-            if (midiNoteNumber == static_cast<int> (currentMidiNote.load (std::memory_order_acquire)))
+            const int midiNoteNumber = message.getNoteNumber();
+            for (size_t i = 0; i < noteStackSize; ++i)
+            {
+                if (noteStack[i].noteNumber == midiNoteNumber)
+                {
+                    for (size_t j = i; j + 1 < noteStackSize; ++j)
+                        noteStack[j] = noteStack[j + 1];
+                    --noteStackSize;
+                    break;
+                }
+            }
+
+            if (noteStackSize > 0)
+            {
+                const auto& prevNote = noteStack[noteStackSize - 1];
+                currentMidiNote.store (static_cast<float> (prevNote.noteNumber), std::memory_order_release);
+                currentMidiVelocity.store (prevNote.velocity, std::memory_order_release);
+            }
+            else
             {
                 adsr.noteOff();
             }
         }
-        if (message.isPitchWheel())
+        else if (message.isPitchWheel())
         {
             currentPitchBend.store (message.getPitchWheelValue(), std::memory_order_release);
+        }
+        else if (message.isAllNotesOff() || message.isAllSoundOff())
+        {
+            noteStackSize = 0;
+            adsr.noteOff();
+            if (message.isAllSoundOff())
+                adsr.reset();
+        }
+        else if (message.isController())
+        {
+            const int cc = message.getControllerNumber();
+            const float normValue = static_cast<float> (message.getControllerValue()) / 127.0f;
+            if (cc == 1)
+                modWheelDepth.store (normValue, std::memory_order_release);
+            else if (cc == 2)
+                breathGain.store (normValue, std::memory_order_release);
+            else if (cc == 11)
+                expressionGain.store (normValue, std::memory_order_release);
         }
     }
 }
@@ -62,16 +132,51 @@ void MidiInputProcessor::processMidiMessages (juce::MidiBuffer& midiMessages)
 AudioFeatures MidiInputProcessor::getCurrentPredictControlsInput()
 {
     AudioFeatures predictControlsInput;
-    const float f0_hz = getFreqFromNoteAndBend (currentMidiNote.load (std::memory_order_acquire),
-                                                currentPitchBend.load (std::memory_order_acquire));
-    const float f0_norm = juce::mapFromLog10 (f0_hz, kPitchRangeMin_Hz, kPitchRangeMax_Hz);
+
+    const float targetNote = currentMidiNote.load (std::memory_order_acquire);
+    const float glideSec = glideTimeSeconds.load (std::memory_order_acquire);
+    const float hopDurationSec =
+        currentSampleRate > 0.0 ? static_cast<float> (userHopSize / currentSampleRate) : 0.02f;
+
+    const bool shouldSnap = snapGlideToTarget.exchange (false, std::memory_order_acq_rel);
+    if (! pitchInitialized || glideSec <= 1e-4f || shouldSnap)
+    {
+        smoothedMidiNote = targetNote;
+        pitchInitialized = true;
+    }
+    else
+    {
+        const float alpha = 1.0f - std::exp (-hopDurationSec / glideSec);
+        smoothedMidiNote += alpha * (targetNote - smoothedMidiNote);
+    }
+
+    const float modDepth = modWheelDepth.load (std::memory_order_acquire);
+    float vibratoSemitones = 0.0f;
+    if (modDepth > 1e-4f)
+    {
+        vibratoPhaseRad += juce::MathConstants<float>::twoPi * kVibratoRate_Hz * hopDurationSec;
+        if (vibratoPhaseRad >= juce::MathConstants<float>::twoPi)
+            vibratoPhaseRad -= juce::MathConstants<float>::twoPi;
+        vibratoSemitones = modDepth * kVibratoMaxDepthSemitones * std::sin (vibratoPhaseRad);
+    }
+    else
+    {
+        vibratoPhaseRad = 0.0f;
+    }
+
+    const float effectiveMidiNote = smoothedMidiNote + vibratoSemitones;
+    const float f0_hz = getFreqFromNoteAndBend (effectiveMidiNote, currentPitchBend.load (std::memory_order_acquire));
+    const float f0_norm = juce::mapFromLog10 (
+        juce::jlimit (kPitchRangeMin_Hz, kPitchRangeMax_Hz, f0_hz), kPitchRangeMin_Hz, kPitchRangeMax_Hz);
     predictControlsInput.f0_norm = f0_norm;
     predictControlsInput.f0_hz = f0_hz;
 
+    const float velocity = currentMidiVelocity.load (std::memory_order_acquire);
+    const float ccScale = expressionGain.load (std::memory_order_acquire) * breathGain.load (std::memory_order_acquire);
+
     for (int i = 0; i < userHopSize; ++i)
     {
-        predictControlsInput.loudness_norm =
-            adsr.getNextSample() * currentMidiVelocity.load (std::memory_order_acquire);
+        predictControlsInput.loudness_norm = juce::jlimit (0.0f, 1.0f, adsr.getNextSample() * velocity * ccScale);
     }
 
     return predictControlsInput;
@@ -100,23 +205,31 @@ void MidiInputProcessor::setAttack (float attackTimeSeconds)
     adsr.setParameters (adsrParams);
     adsrInitialized = true;
 }
+
 void MidiInputProcessor::setDecay (float decayTimeSeconds)
 {
     adsrParams.decay = decayTimeSeconds;
     adsr.setParameters (adsrParams);
     adsrInitialized = true;
 }
+
 void MidiInputProcessor::setSustain (float sustainLevel)
 {
     adsrParams.sustain = sustainLevel;
     adsr.setParameters (adsrParams);
     adsrInitialized = true;
 }
+
 void MidiInputProcessor::setRelease (float releaseTimeSeconds)
 {
     adsrParams.release = releaseTimeSeconds;
     adsr.setParameters (adsrParams);
     adsrInitialized = true;
+}
+
+void MidiInputProcessor::setGlideTime (float seconds)
+{
+    glideTimeSeconds.store (juce::jlimit (0.0f, 5.0f, seconds), std::memory_order_release);
 }
 
 } // namespace ddsp

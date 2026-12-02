@@ -37,7 +37,8 @@ std::map<juce::String, std::vector<ParamInfo>> getSliderParamsInfo()
         { "Effects",
           { { "ReverbSize", "Reverb Size", 0.0f, 1.0f, 0.4f, 0.01f, false, 2, "" },
             { "ReverbDamping", "Reverb Damp", 0.0f, 1.0f, 0.1f, 0.01f, false, 2, "" },
-            { "ReverbWet", "Reverb Wet", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "" } } }
+            { "ReverbWet", "Reverb Wet", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "" },
+            { "Glide", "Glide", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "s" } } }
 #else
         { "Effects",
           { { "ReverbSize", "Reverb Size", 0.0f, 1.0f, 0.4f, 0.01f, false, 2, "" },
