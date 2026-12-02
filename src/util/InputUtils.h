@@ -68,14 +68,12 @@ static inline std::pair<int, int> pitchLoudnessToMidi (float pitch_Hz, float nor
     return std::make_pair (midiPitch, midiVelocity);
 }
 
-// Given a midiNote (fractional for glide/vibrato) and a pitchBend value, return the pitch in hz.
-// Calculations taken from https://dsp.stackexchange.com/questions/1645/converting-a-pitch-bend-midi-value-to-a-normal-pitch-value.
-static inline float getFreqFromNoteAndBend (float midiNote, int pitchBend)
+// Given a midiNote (fractional for glide/vibrato), pitchBend [0,16383], and bend range in semitones, return Hz.
+static inline float getFreqFromNoteAndBend (float midiNote, int pitchBend, float bendRangeSemitones = 2.0f)
 {
-    const float noteInOctave = (midiNote - kMidiNoteA4) / kSemitonesPerOctave;
-    const float pitchBendInOctave = (pitchBend - kPitchBendBase) / kPitchRangePerSemitone / kSemitonesPerOctave;
-    // Convert semitones into hz range. Each "octave" represents a doubling in frequency.
-    const float f0_Hz = std::pow (2.0f, noteInOctave + pitchBendInOctave) * kFreqA4_Hz;
+    const float bendNormalized = (static_cast<float> (pitchBend) - kPitchBendBase) / kPitchBendBase;
+    const float effectiveNote = midiNote + bendNormalized * bendRangeSemitones;
+    const float f0_Hz = std::pow (2.0f, (effectiveNote - kMidiNoteA4) / kSemitonesPerOctave) * kFreqA4_Hz;
 
     return f0_Hz;
 }

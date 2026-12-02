@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 #include "ui/ParamInfo.h"
+#include "util/Constants.h"
 
 std::map<juce::String, std::vector<ParamInfo>> getSliderParamsInfo()
 {
@@ -32,13 +33,16 @@ std::map<juce::String, std::vector<ParamInfo>> getSliderParamsInfo()
             { "Decay", "Decay", 0.1f, 3.0f, 0.1f, 0.01f, false, 2, "s" },
             { "Sustain", "Sustain", 0.0f, 1.0f, 1.0f, 0.01f, false, 2, "" },
             { "Release", "Release", 0.1f, 5.0f, 1.2f, 0.01f, false, 2, "s" } } },
-#endif
-#if JucePlugin_IsSynth
+        { "Voice",
+          { { "Voices", "Voices", 1.0f, static_cast<float> (ddsp::kMaxSynthVoices),
+              static_cast<float> (ddsp::kDefaultSynthVoices), 1.0f, true, 0, "" },
+            { "Glide", "Glide", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "s" },
+            { "MPE", "MPE", 0.0f, 1.0f, 0.0f, 1.0f, true, 0, "" },
+            { "BendRange", "Bend Range", 1.0f, 48.0f, 2.0f, 1.0f, true, 0, "st" } } },
         { "Effects",
           { { "ReverbSize", "Reverb Size", 0.0f, 1.0f, 0.4f, 0.01f, false, 2, "" },
             { "ReverbDamping", "Reverb Damp", 0.0f, 1.0f, 0.1f, 0.01f, false, 2, "" },
-            { "ReverbWet", "Reverb Wet", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "" },
-            { "Glide", "Glide", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "s" } } }
+            { "ReverbWet", "Reverb Wet", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "" } } }
 #else
         { "Effects",
           { { "ReverbSize", "Reverb Size", 0.0f, 1.0f, 0.4f, 0.01f, false, 2, "" },

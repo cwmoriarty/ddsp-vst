@@ -166,3 +166,135 @@ TEST (SynthEndToEndTest, MidiNoteProducesSynthesizedAudio)
     EXPECT_LE (peakOutput, 0.99f);
     processor.releaseResources();
 }
+
+TEST (SynthPolyphonyTest, PolyphonicChordsVoiceStealingAndSustainPedal)
+{
+    ddsp::MidiInputProcessor midi;
+    midi.prepareToPlay (48000.0, 960);
+    midi.setAdsrParameters (0.01f, 0.05f, 1.0f, 0.04f);
+    midi.setMaxVoices (3);
+
+    // Play a 3-note C major triad (C4=60, E4=64, G4=67).
+    juce::MidiBuffer buf;
+    buf.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+    buf.addEvent (juce::MidiMessage::noteOn (1, 64, 1.0f), 0);
+    buf.addEvent (juce::MidiMessage::noteOn (1, 67, 1.0f), 0);
+    midi.processMidiMessages (buf);
+
+    std::array<ddsp::VoiceControlFeatures, ddsp::MidiInputProcessor::kMaxVoices> vf {};
+    const int active3 = midi.getVoiceControlFeatures (vf);
+    EXPECT_EQ (active3, 3);
+    EXPECT_NEAR (vf[0].features.f0_hz, 261.63f, 1.5f);
+    EXPECT_NEAR (vf[1].features.f0_hz, 329.63f, 1.5f);
+    EXPECT_NEAR (vf[2].features.f0_hz, 392.00f, 1.5f);
+
+    // Hold sustain pedal (CC64=127), release E4 (64): all 3 voices must keep sounding.
+    buf.clear();
+    buf.addEvent (juce::MidiMessage::controllerEvent (1, 64, 127), 0);
+    buf.addEvent (juce::MidiMessage::noteOff (1, 64), 0);
+    midi.processMidiMessages (buf);
+
+    for (int i = 0; i < 6; ++i)
+        midi.getVoiceControlFeatures (vf);
+    EXPECT_GT (vf[1].features.loudness_norm, 0.5f);
+
+    // Play a 4th note (C5=72) while 3 voices are active: oldest voice (C4 in slot 0) is stolen.
+    buf.clear();
+    buf.addEvent (juce::MidiMessage::noteOn (1, 72, 1.0f), 0);
+    midi.processMidiMessages (buf);
+
+    const int activeAfterSteal = midi.getVoiceControlFeatures (vf);
+    EXPECT_EQ (activeAfterSteal, 3);
+    EXPECT_NEAR (vf[0].features.f0_hz, 523.25f, 2.0f);
+
+    // Release sustain pedal (CC64=0): released note E4 (slot 1) fades to silence while held notes stay active.
+    buf.clear();
+    buf.addEvent (juce::MidiMessage::controllerEvent (1, 64, 0), 0);
+    midi.processMidiMessages (buf);
+
+    for (int i = 0; i < 8; ++i)
+        midi.getVoiceControlFeatures (vf);
+    EXPECT_FALSE (vf[1].active);
+    EXPECT_TRUE (vf[0].active);
+    EXPECT_TRUE (vf[2].active);
+}
+
+TEST (SynthMpeTest, PerChannelPitchBendPressureAndTimbreIsolation)
+{
+    ddsp::MidiInputProcessor midi;
+    midi.prepareToPlay (48000.0, 960);
+    midi.setAdsrParameters (0.01f, 0.05f, 1.0f, 0.05f);
+    midi.setMaxVoices (4);
+    midi.setMpeEnabled (true);
+    midi.setMpePitchBendRange (48.0f);
+
+    // Trigger two simultaneous MPE member notes on ch 2 (A4=69) and ch 3 (A4=69).
+    juce::MidiBuffer buf;
+    buf.addEvent (juce::MidiMessage::noteOn (2, 69, 1.0f), 0);
+    buf.addEvent (juce::MidiMessage::noteOn (3, 69, 1.0f), 0);
+    // Bend ch 2 up by +12 semitones (+0.25 of 48 st -> 8192 + 2048 = 10240), leave ch 3 centered.
+    buf.addEvent (juce::MidiMessage::pitchWheel (2, 10240), 0);
+    // Apply low pressure on ch 2 (0) and high pressure on ch 3 (127).
+    buf.addEvent (juce::MidiMessage::channelPressureChange (2, 0), 0);
+    buf.addEvent (juce::MidiMessage::channelPressureChange (3, 127), 0);
+    // Apply opposite CC74 slide on ch 2 (127 -> +1) and ch 3 (1 -> -1).
+    buf.addEvent (juce::MidiMessage::controllerEvent (2, 74, 127), 0);
+    buf.addEvent (juce::MidiMessage::controllerEvent (3, 74, 1), 0);
+    midi.processMidiMessages (buf);
+
+    std::array<ddsp::VoiceControlFeatures, ddsp::MidiInputProcessor::kMaxVoices> vf {};
+    EXPECT_EQ (midi.getVoiceControlFeatures (vf), 2);
+
+    // Ch 2 jumped up an octave to A5 (880 Hz), ch 3 remained at A4 (440 Hz).
+    EXPECT_NEAR (vf[0].features.f0_hz, 880.0f, 4.0f);
+    EXPECT_NEAR (vf[1].features.f0_hz, 440.0f, 2.0f);
+
+    // Ch 3 pressure is higher than ch 2 pressure.
+    EXPECT_GT (vf[1].features.loudness_norm, vf[0].features.loudness_norm * 2.0f);
+
+    // Per-channel timbre offsets are isolated.
+    EXPECT_GT (vf[0].timbreOffset, 0.9f);
+    EXPECT_LT (vf[1].timbreOffset, -0.9f);
+}
+
+TEST (SynthPolyphonyTest, EndToEndPolyphonicChordProducesFiniteAudio)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 512;
+
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    DDSPAudioProcessor processor (/*singleThreaded=*/true);
+    processor.prepareToPlay (sampleRate, blockSize);
+
+    juce::AudioBuffer<float> buffer (2, blockSize);
+    juce::MidiBuffer midiBuffer;
+    float peakOutput = 0.0f;
+
+    for (int block = 0; block < 20; ++block)
+    {
+        buffer.clear();
+        midiBuffer.clear();
+        if (block == 0)
+        {
+            midiBuffer.addEvent (juce::MidiMessage::noteOn (1, 60, 0.9f), 0);
+            midiBuffer.addEvent (juce::MidiMessage::noteOn (1, 64, 0.9f), 0);
+            midiBuffer.addEvent (juce::MidiMessage::noteOn (1, 67, 0.9f), 0);
+        }
+
+        processor.processBlock (buffer, midiBuffer);
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        {
+            const float* ptr = buffer.getReadPointer (ch);
+            for (int i = 0; i < blockSize; ++i)
+            {
+                ASSERT_TRUE (std::isfinite (ptr[i]));
+                peakOutput = std::max (peakOutput, std::abs (ptr[i]));
+            }
+        }
+    }
+
+    EXPECT_GT (peakOutput, 0.01f);
+    EXPECT_LE (peakOutput, 0.99f);
+    processor.releaseResources();
+}
