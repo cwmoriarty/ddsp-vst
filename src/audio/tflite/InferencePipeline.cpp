@@ -17,6 +17,8 @@ limitations under the License.
 #include "audio/tflite/InferencePipeline.h"
 #include "util/InputUtils.h"
 
+#include <cmath>
+
 namespace ddsp
 {
 
@@ -27,7 +29,10 @@ InferencePipeline::InferencePipeline (juce::AudioProcessorValueTreeState& t)
       noiseSynthesizer (kNoiseAmpsSize, kModelHopSize),
       harmonicSynthesizer (kHarmonicsSize, kModelHopSize, kModelSampleRate_Hz)
 {
-#if ! JucePlugin_IsSynth
+#if JucePlugin_IsSynth
+    for (auto& voice : synthVoices)
+        voice = std::make_unique<SynthVoiceDsp>();
+#else
     featureExtractionModel = std::make_unique<FeatureExtractionModel>();
 #endif
 }
@@ -41,17 +46,11 @@ void InferencePipeline::prepareToPlay (double sr, int samplesPerBlock)
 
     // Calculate the hopsize and framesize of the model at the
     // user's sample rate in order to load the holding input buffer.
-
-    // The frame size is the amount that is copied for downsampling and is
-    // independent of the amount that is removed from the buffer after processing (hopsize).
     // Synth mode does not run pitch extraction and only needs one hop (20 ms) of lookahead.
     const int modelFrameSize = JucePlugin_IsSynth ? kSynthFrameSize : kModelFrameSize;
     userFrameSize = static_cast<int> (ceil (sampleRate * modelFrameSize / kModelSampleRate_Hz));
 
-    // If the hopsize of the model does not convert evenly to the user's sample rate, logic
-    // must be written to handle this when advancing the pointer in the holding input buffer.
-    // E.g. 44100 * 320 / 16000 = 882
-    // As is, this works with standard sample rates of 44.1k, 48k, 88.2k, 96k, 176.4k and 192k.
+    // Works cleanly with standard sample rates of 44.1k, 48k, 88.2k, 96k, 176.4k and 192k.
     userHopSize = static_cast<int> (sampleRate * kModelHopSize / kModelSampleRate_Hz);
 
     DBG ("User Sample Rate: " << sampleRate);
@@ -77,8 +76,12 @@ void InferencePipeline::prepareToPlay (double sr, int samplesPerBlock)
 void InferencePipeline::reset()
 {
     if (currentPredictControlsModel)
-    {
         currentPredictControlsModel->reset();
+
+    for (auto& voice : synthVoices)
+    {
+        if (voice != nullptr)
+            voice->reset();
     }
 
     noiseSynthesizer.reset();
@@ -95,7 +98,6 @@ void InferencePipeline::reset()
     {
         juce::AudioBuffer<float> zeroBuf (1, userFrameSize);
         zeroBuf.clear();
-        // Do we need to reset input/outputRingBuffer here?
         inputRingBuffer.push (zeroBuf);
     }
 
@@ -109,13 +111,20 @@ void InferencePipeline::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 {
     if (JucePlugin_IsSynth)
     {
-        midiInputProcessor.processMidiMessages (midiMessages);
+        if (auto* voicesParam = tree.getRawParameterValue ("Voices"))
+            midiInputProcessor.setMaxVoices (juce::roundToInt (voicesParam->load()));
+        if (auto* mpeParam = tree.getRawParameterValue ("MPE"))
+            midiInputProcessor.setMpeEnabled (mpeParam->load() >= 0.5f);
+        if (auto* bendParam = tree.getRawParameterValue ("BendRange"))
+            midiInputProcessor.setPitchBendRange (bendParam->load());
+        if (auto* glideParam = tree.getRawParameterValue ("Glide"))
+            midiInputProcessor.setGlideTime (glideParam->load());
+
         midiInputProcessor.setAdsrParameters (*tree.getRawParameterValue ("Attack"),
                                               *tree.getRawParameterValue ("Decay"),
                                               *tree.getRawParameterValue ("Sustain"),
                                               *tree.getRawParameterValue ("Release"));
-        if (auto* glideParam = tree.getRawParameterValue ("Glide"))
-            midiInputProcessor.setGlideTime (glideParam->load());
+        midiInputProcessor.processMidiMessages (midiMessages);
     }
 
     inputRingBuffer.push (buffer);
@@ -134,77 +143,174 @@ void InferencePipeline::getNextBlock (juce::AudioBuffer<float>& bufferToFill)
     }
 }
 
+void InferencePipeline::renderSynthHop (float harmonicGain,
+                                        float noiseGain,
+                                        int pitchShift,
+                                        float inputPitch,
+                                        float inputGain)
+{
+    midiInputProcessor.getVoiceControlFeatures (voiceFeatures);
+    synthesisBuffer.clear();
+
+    const int configuredVoices = midiInputProcessor.getMaxVoices();
+    const float polyScale =
+        (configuredVoices > 1) ? (1.0f / std::pow (static_cast<float> (configuredVoices), 0.35f)) : 1.0f;
+
+    float dominantPitch = 0.0f;
+    float dominantLoudness = 0.0f;
+    uint64_t latestOrder = 0;
+    bool hasActiveVoice = false;
+
+    float* outSamples = synthesisBuffer.getWritePointer (0);
+    const int numOutSamples = synthesisBuffer.getNumSamples();
+
+    for (int v = 0; v < kMaxSynthVoices; ++v)
+    {
+        auto& voiceDsp = *synthVoices[static_cast<size_t> (v)];
+        const auto& vf = voiceFeatures[static_cast<size_t> (v)];
+
+        if (! vf.active || voiceDsp.model == nullptr)
+        {
+            if (voiceDsp.wasActive)
+                voiceDsp.reset();
+            continue;
+        }
+
+        voiceDsp.wasActive = true;
+        AudioFeatures input = vf.features;
+        input.f0_hz = offsetPitch (input.f0_hz, pitchShift);
+        input.f0_norm = normalizedPitch (input.f0_hz);
+
+        if (! hasActiveVoice || vf.triggerOrder >= latestOrder)
+        {
+            hasActiveVoice = true;
+            latestOrder = vf.triggerOrder;
+            dominantPitch = input.f0_norm;
+            dominantLoudness = input.loudness_norm;
+        }
+
+        input.f0_norm -= inputPitch;
+        input.loudness_norm -= inputGain;
+
+        voiceDsp.model->call (input, voiceDsp.synthesisInput);
+
+        // MPE CC74 slide tilts harmonic vs noise balance per voice.
+        const float timbreHarmonicScale = juce::jlimit (0.1f, 1.5f, 1.0f + 0.35f * vf.timbreOffset);
+        const float timbreNoiseScale = juce::jlimit (0.1f, 1.5f, 1.0f - 0.35f * vf.timbreOffset);
+
+        voiceDsp.synthesisInput.amplitude *= harmonicGain * timbreHarmonicScale;
+        juce::FloatVectorOperations::multiply (voiceDsp.synthesisInput.noiseAmps.data(),
+                                               noiseGain * timbreNoiseScale,
+                                               static_cast<int> (voiceDsp.synthesisInput.noiseAmps.size()));
+
+        const auto& harmonicOutput = voiceDsp.harmonicSynthesizer.render (
+            voiceDsp.synthesisInput.harmonics, voiceDsp.synthesisInput.amplitude, voiceDsp.synthesisInput.f0_hz);
+        const auto& noiseOutput = voiceDsp.noiseSynthesizer.render (voiceDsp.synthesisInput.noiseAmps);
+
+        for (int i = 0; i < numOutSamples; ++i)
+        {
+            const auto idx = static_cast<size_t> (i);
+            outSamples[i] += (harmonicOutput[idx] + noiseOutput[idx]) * polyScale;
+        }
+    }
+
+    currentPitch.store (dominantPitch);
+    currentRMS.store (dominantLoudness);
+}
+
+void InferencePipeline::renderEffectHop (float harmonicGain,
+                                         float noiseGain,
+                                         int pitchShift,
+                                         float inputPitch,
+                                         float inputGain)
+{
+    // 2a: Downsample user frame's worth of input buffer.
+    jassert (modelInputBuffer.getNumSamples() == userFrameSize);
+    inputRingBuffer.copy (modelInputBuffer);
+    inputInterpolator.process (sampleRate / kModelSampleRate_Hz,
+                               modelInputBuffer.getReadPointer (0),
+                               resampledModelInputBuffer.getWritePointer (0),
+                               resampledModelInputBuffer.getNumSamples());
+    jassert (resampledModelInputBuffer.getNumSamples() == kModelFrameSize);
+
+    // 2b: Run through the pitch/loudness extraction model.
+    featureExtractionModel->call (resampledModelInputBuffer, predictControlsInput);
+
+    // Shift the pitch before the UI and model.
+    predictControlsInput.f0_hz = offsetPitch (predictControlsInput.f0_hz, pitchShift);
+    predictControlsInput.f0_norm = normalizedPitch (predictControlsInput.f0_hz);
+
+    // Store and scale the normalized pitch and loudness.
+    currentPitch.store (predictControlsInput.f0_norm);
+    currentRMS.store (predictControlsInput.loudness_norm);
+    predictControlsInput.f0_norm -= inputPitch;
+    predictControlsInput.loudness_norm -= inputGain;
+
+    currentPredictControlsModel->call (predictControlsInput, synthesisInput);
+
+    synthesisInput.amplitude *= harmonicGain;
+    juce::FloatVectorOperations::multiply (
+        synthesisInput.noiseAmps.data(), noiseGain, static_cast<int> (synthesisInput.noiseAmps.size()));
+
+    const auto& harmonicOutput =
+        harmonicSynthesizer.render (synthesisInput.harmonics, synthesisInput.amplitude, synthesisInput.f0_hz);
+    const auto& noiseOutput = noiseSynthesizer.render (synthesisInput.noiseAmps);
+
+    float* outSamples = synthesisBuffer.getWritePointer (0);
+    for (int i = 0; i < synthesisBuffer.getNumSamples(); ++i)
+        outSamples[i] = harmonicOutput[static_cast<size_t> (i)] + noiseOutput[static_cast<size_t> (i)];
+}
+
 void InferencePipeline::render()
 {
     if (swappingModel.load())
     {
         const juce::SpinLock::ScopedLockType lock (modelSwapLock);
+#if JucePlugin_IsSynth
+        for (size_t v = 0; v < synthVoices.size(); ++v)
+        {
+            if (nextSynthModels[v] != nullptr)
+            {
+                synthVoices[v]->model = std::move (nextSynthModels[v]);
+                synthVoices[v]->reset();
+            }
+        }
+#else
         if (nextPredictControlsModel != nullptr)
             currentPredictControlsModel = std::move (nextPredictControlsModel);
+#endif
         swappingModel.store (false);
     }
 
+#if JucePlugin_IsSynth
+    if (synthVoices[0] == nullptr || synthVoices[0]->model == nullptr)
+        return;
+#else
     if (currentPredictControlsModel == nullptr)
         return;
+#endif
 
     while (inputRingBuffer.getNumReady() >= userFrameSize)
     {
-        if (JucePlugin_IsSynth)
-        {
-            predictControlsInput = midiInputProcessor.getCurrentPredictControlsInput();
-        }
-        else
-        {
-            // 2a: Downsample user frame's worth of input buffer.
-            jassert (modelInputBuffer.getNumSamples() == userFrameSize);
-            inputRingBuffer.copy (modelInputBuffer);
-            inputInterpolator.process (sampleRate / kModelSampleRate_Hz,
-                                       modelInputBuffer.getReadPointer (0),
-                                       resampledModelInputBuffer.getWritePointer (0),
-                                       resampledModelInputBuffer.getNumSamples());
-            jassert (resampledModelInputBuffer.getNumSamples() == kModelFrameSize);
-
-            // 2b: Run through the model.
-            featureExtractionModel->call (resampledModelInputBuffer, predictControlsInput);
-        }
-
-        // Shift the pitch before the UI and model.
-        predictControlsInput.f0_hz =
-            offsetPitch (predictControlsInput.f0_hz, *tree.getRawParameterValue ("PitchShift"));
-        predictControlsInput.f0_norm = normalizedPitch (predictControlsInput.f0_hz);
-
-        // Store and scale the normalized pitch and loudness.
-        currentPitch.store (predictControlsInput.f0_norm);
-        currentRMS.store (predictControlsInput.loudness_norm);
-        predictControlsInput.f0_norm -= *tree.getRawParameterValue ("InputPitch");
-        predictControlsInput.loudness_norm -= *tree.getRawParameterValue ("InputGain");
-
-        currentPredictControlsModel->call (predictControlsInput, synthesisInput);
-
         smoothedHarmonicGain.setTargetValue (tree.getRawParameterValue ("HarmonicGain")->load());
         smoothedNoiseGain.setTargetValue (tree.getRawParameterValue ("NoiseGain")->load());
+        const float harmonicGain = smoothedHarmonicGain.getNextValue();
+        const float noiseGain = smoothedNoiseGain.getNextValue();
+        const int pitchShift = juce::roundToInt (tree.getRawParameterValue ("PitchShift")->load());
+        const float inputPitch = tree.getRawParameterValue ("InputPitch")->load();
+        const float inputGain = tree.getRawParameterValue ("InputGain")->load();
 
-        synthesisInput.amplitude *= smoothedHarmonicGain.getNextValue();
-        juce::FloatVectorOperations::multiply (
-            synthesisInput.noiseAmps.data(), smoothedNoiseGain.getNextValue(), synthesisInput.noiseAmps.size());
-
-        const auto& harmonicOutput =
-            harmonicSynthesizer.render (synthesisInput.harmonics, synthesisInput.amplitude, synthesisInput.f0_hz);
-
-        const auto& noiseOutput = noiseSynthesizer.render (synthesisInput.noiseAmps);
-
-        for (int i = 0; i < synthesisBuffer.getNumSamples(); ++i)
-        {
-            synthesisBuffer.getWritePointer (0)[i] = harmonicOutput[i] + noiseOutput[i];
-        }
+#if JucePlugin_IsSynth
+        renderSynthHop (harmonicGain, noiseGain, pitchShift, inputPitch, inputGain);
+#else
+        renderEffectHop (harmonicGain, noiseGain, pitchShift, inputPitch, inputGain);
+#endif
 
         outputInterpolator.process (kModelSampleRate_Hz / sampleRate,
                                     synthesisBuffer.getReadPointer (0),
                                     resampledModelOutputBuffer.getWritePointer (0),
                                     resampledModelOutputBuffer.getNumSamples());
-        // 2d: Enqueue to outputRingBuffer.
         outputRingBuffer.push (resampledModelOutputBuffer);
-        // 2e: Dequeue hop size samples from input buffer.
         inputRingBuffer.pop (userHopSize);
     }
 }
@@ -213,10 +319,21 @@ void InferencePipeline::hiResTimerCallback() { render(); }
 
 void InferencePipeline::loadModel (const ModelInfo& mi)
 {
+#if JucePlugin_IsSynth
+    auto sharedResources = PredictControlsModel::createSharedResources (mi, true);
+    std::array<std::unique_ptr<PredictControlsModel>, kMaxSynthVoices> newModels;
+    for (auto& modelSlot : newModels)
+        modelSlot = std::make_unique<PredictControlsModel> (sharedResources);
+
+    const juce::SpinLock::ScopedLockType lock (modelSwapLock);
+    nextSynthModels = std::move (newModels);
+    swappingModel.store (true);
+#else
     auto newModel = std::make_unique<PredictControlsModel> (mi);
     const juce::SpinLock::ScopedLockType lock (modelSwapLock);
     nextPredictControlsModel = std::move (newModel);
     swappingModel.store (true);
+#endif
 }
 
 float InferencePipeline::getRMS() const { return currentRMS.load(); }

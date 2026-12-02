@@ -47,6 +47,8 @@ constexpr int kLoudnessSize = 1;
 constexpr int kF0Size = 1;
 constexpr int kNumEmbeddedPredictControlsModels = 11;
 constexpr int kGruModelStateSize = 512;
+constexpr int kMaxSynthVoices = 6;
+constexpr int kDefaultSynthVoices = 4;
 
 // The models were trained at 16 kHz sample rate.
 constexpr float kModelSampleRate_Hz = 16000.0f;

@@ -27,6 +27,9 @@ limitations under the License.
 #include "audio/tflite/ModelLibrary.h"
 #include "audio/tflite/PredictControlsModel.h"
 
+#include <array>
+#include <memory>
+
 namespace ddsp
 {
 
@@ -50,6 +53,30 @@ public:
     float getPitch() const;
 
 private:
+    struct SynthVoiceDsp
+    {
+        SynthVoiceDsp()
+            : noiseSynthesizer (kNoiseAmpsSize, kModelHopSize),
+              harmonicSynthesizer (kHarmonicsSize, kModelHopSize, kModelSampleRate_Hz)
+        {
+        }
+
+        void reset()
+        {
+            if (model != nullptr)
+                model->reset();
+            noiseSynthesizer.reset();
+            harmonicSynthesizer.reset();
+            wasActive = false;
+        }
+
+        std::unique_ptr<PredictControlsModel> model;
+        NoiseSynthesizer noiseSynthesizer;
+        HarmonicSynthesizer harmonicSynthesizer;
+        SynthesisControls synthesisInput;
+        bool wasActive = false;
+    };
+
     int userFrameSize = 0;
     int userHopSize = 0;
     double sampleRate = 0.0;
@@ -59,7 +86,8 @@ private:
     std::atomic<bool> swappingModel = false;
     juce::SpinLock modelSwapLock;
 
-    void changeModel();
+    void renderSynthHop (float harmonicGain, float noiseGain, int pitchShift, float inputPitch, float inputGain);
+    void renderEffectHop (float harmonicGain, float noiseGain, int pitchShift, float inputPitch, float inputGain);
 
     // Param state.
     juce::AudioProcessorValueTreeState& tree;
@@ -78,12 +106,16 @@ private:
     AudioRingBuffer inputRingBuffer;
     AudioRingBuffer outputRingBuffer;
 
-    // TF models.
+    // TF models (Effect mode uses single model; Synth mode uses per-voice models with shared weights).
     std::unique_ptr<FeatureExtractionModel> featureExtractionModel;
     std::unique_ptr<PredictControlsModel> currentPredictControlsModel;
     std::unique_ptr<PredictControlsModel> nextPredictControlsModel;
 
-    // Synthesis.
+    std::array<std::unique_ptr<SynthVoiceDsp>, kMaxSynthVoices> synthVoices;
+    std::array<std::unique_ptr<PredictControlsModel>, kMaxSynthVoices> nextSynthModels;
+    std::array<VoiceControlFeatures, kMaxSynthVoices> voiceFeatures {};
+
+    // Effect mode synthesis.
     NoiseSynthesizer noiseSynthesizer;
     HarmonicSynthesizer harmonicSynthesizer;
     AudioFeatures predictControlsInput;
