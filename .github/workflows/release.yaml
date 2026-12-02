@@ -1,0 +1,352 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.4.0)"
+        required: true
+        type: string
+      draft:
+        description: "Publish as draft release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  BUILD_DIR: build
+  EFFECT_VST3_PATH: "DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3"
+  SYNTH_VST3_PATH: "DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3"
+  EFFECT_CLAP_PATH: "DDSPEffect_artefacts/Release/CLAP/DDSP Effect.clap"
+  SYNTH_CLAP_PATH: "DDSPSynth_artefacts/Release/CLAP/DDSP Synth.clap"
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS-arm64
+            os: macos-latest
+            arch: arm64
+            pluginval_zip: pluginval_macOS.zip
+            pluginval_bin: pluginval.app/Contents/MacOS/pluginval
+            clapval_zip: clap-validator-0.4.1-127-g152b982-macos-universal.zip
+            clapval_bin: ./binaries/clap-validator
+          - label: macOS-x86_64
+            os: macos-15-intel
+            arch: x86_64
+            pluginval_zip: pluginval_macOS.zip
+            pluginval_bin: pluginval.app/Contents/MacOS/pluginval
+            clapval_zip: clap-validator-0.4.1-127-g152b982-macos-universal.zip
+            clapval_bin: ./binaries/clap-validator
+          - label: Windows-x86_64
+            os: windows-latest
+            arch: x86_64
+            pluginval_zip: pluginval_Windows.zip
+            pluginval_bin: ./pluginval.exe
+            clapval_zip: clap-validator-0.4.1-127-g152b982-windows.zip
+            clapval_bin: ./clap-validator.exe
+          - label: Linux-x86_64
+            os: ubuntu-latest
+            arch: x86_64
+            pluginval_zip: pluginval_Linux.zip
+            pluginval_bin: ./pluginval
+            clapval_zip: clap-validator-0.4.1-127-g152b982-ubuntu-22.04.zip
+            clapval_bin: ./clap-validator
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build pkg-config xvfb libasound2-dev libjack-jackd2-dev \
+            libcurl4-openssl-dev libfreetype-dev libfontconfig1-dev libx11-dev \
+            libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
+            libxrandr-dev libxrender-dev libgtk-3-dev libglu1-mesa-dev
+
+      - name: Init repo (download DDSP models)
+        shell: bash
+        run: ./repo-init.sh
+
+      - name: Configure (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: cmake -B ${{ env.BUILD_DIR }} -S . -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cmake -B ${{ env.BUILD_DIR }} -S . -A x64
+
+      - name: Build
+        run: cmake --build ${{ env.BUILD_DIR }} --config Release --parallel
+
+      - name: Run unit tests
+        if: runner.os != 'Linux'
+        run: ctest --test-dir ${{ env.BUILD_DIR }} -C Release --output-on-failure
+
+      - name: Run unit tests (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ctest --test-dir ${{ env.BUILD_DIR }} -C Release --output-on-failure
+
+      - name: Download Pluginval and CLAP Validator
+        working-directory: ${{ env.BUILD_DIR }}
+        shell: bash
+        run: |
+          curl -fLO "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/${{ matrix.pluginval_zip }}"
+          unzip -o "${{ matrix.pluginval_zip }}"
+          chmod +x "${{ matrix.pluginval_bin }}" || true
+          curl -fLO "https://github.com/free-audio/clap-validator/releases/download/0.4.1/${{ matrix.clapval_zip }}"
+          unzip -o "${{ matrix.clapval_zip }}"
+          for tg in clap-validator-*.tar.gz; do
+            [[ -f "$tg" ]] && tar -xzf "$tg"
+          done
+          chmod +x "${{ matrix.clapval_bin }}" || true
+
+      - name: Validate VST3 and CLAP plugins
+        if: runner.os != 'Linux'
+        working-directory: ${{ env.BUILD_DIR }}
+        shell: bash
+        run: |
+          "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.SYNTH_VST3_PATH }}"
+          "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.EFFECT_VST3_PATH }}"
+          "${{ matrix.clapval_bin }}" validate "${{ env.SYNTH_CLAP_PATH }}"
+          "${{ matrix.clapval_bin }}" validate "${{ env.EFFECT_CLAP_PATH }}"
+
+      - name: Validate VST3 and CLAP plugins (Linux)
+        if: runner.os == 'Linux'
+        working-directory: ${{ env.BUILD_DIR }}
+        shell: bash
+        run: |
+          xvfb-run -a "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.SYNTH_VST3_PATH }}"
+          xvfb-run -a "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.EFFECT_VST3_PATH }}"
+          xvfb-run -a "${{ matrix.clapval_bin }}" validate "${{ env.SYNTH_CLAP_PATH }}"
+          xvfb-run -a "${{ matrix.clapval_bin }}" validate "${{ env.EFFECT_CLAP_PATH }}"
+
+      - name: Package artifacts (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          STAGE="DDSP-VST-macos-${{ matrix.arch }}"
+          mkdir -p "$STAGE/Models"
+          ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$STAGE/DDSP Effect.vst3"
+          ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/AU/DDSP Effect.component" "$STAGE/DDSP Effect.component"
+          ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/CLAP/DDSP Effect.clap" "$STAGE/DDSP Effect.clap"
+          ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect.app" "$STAGE/DDSP Effect.app"
+          ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$STAGE/DDSP Synth.vst3"
+          ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/AU/DDSP Synth.component" "$STAGE/DDSP Synth.component"
+          ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/CLAP/DDSP Synth.clap" "$STAGE/DDSP Synth.clap"
+          ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth.app" "$STAGE/DDSP Synth.app"
+          cp models/ddsp/*.tflite models/ddsp/LICENSE "$STAGE/Models/"
+          cp scripts/install_macos.sh "$STAGE/Install DDSP-VST.command"
+          chmod +x "$STAGE/Install DDSP-VST.command"
+          ditto -c -k --sequesterRsrc --keepParent "$STAGE" "${STAGE}.zip"
+
+      - name: Package artifacts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "DDSP-VST-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path "$stage/Models" | Out-Null
+          Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$stage/"
+          Copy-Item -Force "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/CLAP/DDSP Effect.clap" "$stage/"
+          Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect.exe" "$stage/"
+          Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$stage/"
+          Copy-Item -Force "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/CLAP/DDSP Synth.clap" "$stage/"
+          Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth.exe" "$stage/"
+          Copy-Item "models/ddsp/*.tflite", "models/ddsp/LICENSE" "$stage/Models/"
+          Copy-Item "scripts/install_windows.ps1" "$stage/install.ps1"
+          Compress-Archive -Path $stage -DestinationPath "${stage}.zip" -Force
+
+      - name: Package artifacts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          STAGE="DDSP-VST-linux-${{ matrix.arch }}"
+          mkdir -p "$STAGE/Models"
+          cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/LV2/DDSP Effect.lv2" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/CLAP/DDSP Effect.clap" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/LV2/DDSP Synth.lv2" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/CLAP/DDSP Synth.clap" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth" "$STAGE/"
+          cp models/ddsp/*.tflite models/ddsp/LICENSE "$STAGE/Models/"
+          cp scripts/install_linux.sh "$STAGE/install.sh"
+          chmod +x "$STAGE/install.sh"
+          zip -r "${STAGE}.zip" "$STAGE"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.label }}
+          path: DDSP-VST-*.zip
+          if-no-files-found: error
+
+  macos_universal:
+    name: Assemble, Sign & Notarize macOS Universal
+    needs: build
+    runs-on: macos-latest
+    outputs:
+      signed: ${{ steps.signing.outputs.enabled }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: version
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Download macOS arm64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macOS-arm64
+          path: dl-arm64
+
+      - name: Download macOS x86_64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macOS-x86_64
+          path: dl-x86_64
+
+      - name: Import Apple Developer ID certificate (when configured)
+        id: signing
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_DEVELOPER_ID: ${{ secrets.MACOS_DEVELOPER_ID }}
+        run: |
+          if [[ -z "$MACOS_CERTIFICATE_P12" || -z "$MACOS_CERTIFICATE_PASSWORD" || -z "$MACOS_DEVELOPER_ID" ]]; then
+            echo "::warning::Apple signing secrets not configured; packaging unsigned Universal macOS artifacts."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/ddsp-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/devid.p12"
+
+          echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          rm -f "$CERT_PATH"
+
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "keychain=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble Universal macOS, sign, notarize, and package DMG/ZIP
+        env:
+          SIGN_IDENTITY: ${{ steps.signing.outputs.enabled == 'true' && secrets.MACOS_DEVELOPER_ID || '' }}
+          SIGN_KEYCHAIN: ${{ steps.signing.outputs.keychain || '' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          VER="${{ steps.version.outputs.version }}"
+          ditto -x -k dl-arm64/DDSP-VST-macos-arm64.zip unpack-arm64
+          ditto -x -k dl-x86_64/DDSP-VST-macos-x86_64.zip unpack-x86_64
+
+          STAGE="DDSP-VST-${VER}-macos-universal"
+          ./scripts/assemble_macos_universal.sh \
+            "unpack-arm64/DDSP-VST-macos-arm64" \
+            "unpack-x86_64/DDSP-VST-macos-x86_64" \
+            "$STAGE"
+
+          mkdir -p dist
+          STAPLE_BUNDLES=1 ./scripts/package_macos_dmg.sh \
+            "$STAGE" \
+            "dist/DDSP-VST-${VER}-macos-universal.dmg" \
+            "DDSP-VST ${VER}" \
+            "${SIGN_KEYCHAIN}"
+
+          ditto -c -k --sequesterRsrc --keepParent "$STAGE" "dist/DDSP-VST-${VER}-macos-universal.zip"
+
+      - name: Clean up temporary signing keychain
+        if: always() && steps.signing.outputs.keychain != ''
+        run: |
+          security delete-keychain "${{ steps.signing.outputs.keychain }}" || true
+          security list-keychains -d user -s login.keychain-db || true
+
+      - name: Upload macOS Universal release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macOS-universal
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build, macos_universal]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: release
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Assemble release directory and SHA256SUMS.txt
+        run: |
+          VER="${{ steps.release.outputs.version }}"
+          mkdir -p release-files
+          cp artifacts/release-macOS-universal/* release-files/
+          cp artifacts/release-Windows-x86_64/DDSP-VST-windows-x86_64.zip "release-files/DDSP-VST-${VER}-windows-x86_64.zip"
+          cp artifacts/release-Linux-x86_64/DDSP-VST-linux-x86_64.zip "release-files/DDSP-VST-${VER}-linux-x86_64.zip"
+          (cd release-files && sha256sum DDSP-VST-* > SHA256SUMS.txt)
+          cat release-files/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MACOS_SIGNED: ${{ needs.macos_universal.outputs.signed }}
+        run: |
+          TAG="${{ steps.release.outputs.tag }}"
+          DRAFT_FLAG=""
+          if [[ "${{ inputs.draft }}" == "true" ]]; then
+            DRAFT_FLAG="--draft"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            EXISTING_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets | length')
+            if [[ "$EXISTING_ASSETS" -gt 0 && "$MACOS_SIGNED" != "true" ]]; then
+              echo "::notice::Release $TAG already has $EXISTING_ASSETS published assets and signing secrets are not configured; skipping overwrite."
+              exit 0
+            fi
+            gh release upload "$TAG" release-files/* --clobber
+          else
+            gh release create "$TAG" release-files/* \
+              --title "DDSP-VST ${TAG}" \
+              --generate-notes \
+              $DRAFT_FLAG
+          fi

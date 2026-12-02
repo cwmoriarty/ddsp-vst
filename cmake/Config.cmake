@@ -14,7 +14,7 @@
 
 set(DDSP_PROJECT_NAME DDSP)
 # This is the version number displayed on the plugin UI.
-set(DDSP_PROJECT_VERSION 1.3.0)
+set(DDSP_PROJECT_VERSION 1.4.0)
 set(DDSP_PROJECT_DESC "DDSP audio effect and synthesis plugins")
 set(DDSP_COMPANY_NAME "Magenta")
 set(DDSP_PLUGIN_MANU_CODE Mage)
