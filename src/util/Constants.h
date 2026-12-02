@@ -50,10 +50,12 @@ constexpr int kGruModelStateSize = 512;
 
 // The models were trained at 16 kHz sample rate.
 constexpr float kModelSampleRate_Hz = 16000.0f;
-constexpr float kModelInferenceTimerCallbackInterval_ms = 20.0f;
+constexpr float kModelInferenceTimerCallbackInterval_ms = 5.0f;
 constexpr float kTotalInferenceLatency_ms = 64.0f;
+constexpr float kSynthInferenceLatency_ms = 20.0f;
 constexpr int kModelFrameSize = 1024;
 constexpr int kModelHopSize = 320;
+constexpr int kSynthFrameSize = kModelHopSize;
 
 // URLs.
 inline constexpr std::string_view kModelTrainingColabUrl = "https://g.co/magenta/train-ddsp-vst";

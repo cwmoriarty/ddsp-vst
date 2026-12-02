@@ -137,6 +137,7 @@ TEST (SynthEndToEndTest, MidiNoteProducesSynthesizedAudio)
     DDSPAudioProcessor processor (/*singleThreaded=*/true);
     EXPECT_TRUE (processor.acceptsMidi());
     processor.prepareToPlay (sampleRate, blockSize);
+    EXPECT_EQ (processor.getLatencySamples(), 960); // 20 ms at 48 kHz
 
     juce::AudioBuffer<float> buffer (2, blockSize);
     juce::MidiBuffer midiBuffer;

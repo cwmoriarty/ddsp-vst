@@ -28,7 +28,11 @@ namespace ddsp
 class PredictControlsModel : public ModelBase<AudioFeatures, SynthesisControls>
 {
 public:
-    PredictControlsModel (const ModelInfo& mi);
+    explicit PredictControlsModel (const ModelInfo& mi, InferenceDelegate delegateMode = InferenceDelegate::Auto);
+    explicit PredictControlsModel (SharedModelResources resources,
+                                   InferenceDelegate delegateMode = InferenceDelegate::Auto);
+
+    static SharedModelResources createSharedResources (const ModelInfo& mi, bool withWeightsCache);
 
     void call (const AudioFeatures& input, SynthesisControls& output) override;
     void reset();
@@ -47,8 +51,18 @@ public:
     static const Metadata getMetadata (const ModelInfo& mi);
 
 private:
+    void cacheTensorIndices();
+
+    int inputIdxF0 = -1;
+    int inputIdxLoudness = -1;
+    int inputIdxState = -1;
+    int outputIdxAmplitude = -1;
+    int outputIdxHarmonics = -1;
+    int outputIdxNoiseAmps = -1;
+    int outputIdxState = -1;
+
     // GRU model state.
-    std::array<float, kGruModelStateSize> gruState;
+    std::array<float, kGruModelStateSize> gruState {};
 };
 
 } // namespace ddsp

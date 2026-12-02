@@ -16,43 +16,47 @@ limitations under the License.
 
 #include "audio/tflite/FeatureExtractionModel.h"
 
+#include <cstring>
+
 namespace ddsp
 {
 
-FeatureExtractionModel::FeatureExtractionModel()
+FeatureExtractionModel::FeatureExtractionModel (InferenceDelegate delegateMode)
     : ModelBase (BinaryData::extract_features_micro_tflite,
                  BinaryData::extract_features_micro_tfliteSize,
-                 kNumFeatureExtractionThreads)
+                 kNumFeatureExtractionThreads,
+                 delegateMode)
 {
+    if (interpreter != nullptr && interpreter->outputs().size() >= outputTensorIndices.size())
+    {
+        for (size_t i = 0; i < outputTensorIndices.size(); ++i)
+            outputTensorIndices[i] = interpreter->outputs()[i];
+    }
 }
 
 void FeatureExtractionModel::call (const juce::AudioBuffer<float>& audioInput, AudioFeatures& output)
 {
-    // Fill tensor with audio buffer.
-    for (int i = 0; i < audioInput.getNumSamples(); ++i)
+    if (interpreter == nullptr)
+        return;
+
+    const int numSamples = audioInput.getNumSamples();
+    if (numSamples > 0)
     {
-        interpreter->typed_input_tensor<float> (0)[i] = audioInput.getSample (0, i);
+        std::memcpy (interpreter->typed_input_tensor<float> (0),
+                     audioInput.getReadPointer (0),
+                     static_cast<size_t> (numSamples) * sizeof (float));
     }
 
-    // Call model.
     if (auto status = interpreter->Invoke(); status != kTfLiteOk)
     {
         std::cerr << "Failed to compute, status code: " << status << std::endl;
     }
 
-    std::vector<int> tensorIndices (interpreter->outputs().size());
-
-    // pw_db, f0_hz, pw_scaled, f0_scaled
-    for (size_t i = 0; i < interpreter->outputs().size(); ++i)
-    {
-        tensorIndices[i] = interpreter->outputs()[i];
-    }
-
-    output.loudness_db = *interpreter->typed_tensor<float> (tensorIndices[3]);
-    output.f0_hz = *interpreter->typed_tensor<float> (tensorIndices[2]);
-    // TODO: change loudness to power.
-    output.loudness_norm = *interpreter->typed_tensor<float> (tensorIndices[1]);
-    output.f0_norm = *interpreter->typed_tensor<float> (tensorIndices[0]);
+    // Outputs: [0]=f0_scaled, [1]=pw_scaled, [2]=f0_hz, [3]=pw_db
+    output.f0_norm = *interpreter->typed_tensor<float> (outputTensorIndices[0]);
+    output.loudness_norm = *interpreter->typed_tensor<float> (outputTensorIndices[1]);
+    output.f0_hz = *interpreter->typed_tensor<float> (outputTensorIndices[2]);
+    output.loudness_db = *interpreter->typed_tensor<float> (outputTensorIndices[3]);
 }
 
 } // namespace ddsp

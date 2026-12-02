@@ -97,9 +97,9 @@ void DDSPAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         ddspPipeline.stopTimer();
     }
 
-    // The pitch detection model needs a full 64ms frame to get an accurate reading.
-    // Therefore the plugin latency is set to 64ms.
-    const int latencySamples = juce::roundToInt ((kTotalInferenceLatency_ms / 1000.0) * sampleRate);
+    // Effect mode needs a 64 ms frame for pitch detection; Synth mode runs on 20 ms hops.
+    const double latencyMs = JucePlugin_IsSynth ? kSynthInferenceLatency_ms : kTotalInferenceLatency_ms;
+    const int latencySamples = juce::roundToInt ((latencyMs / 1000.0) * sampleRate);
     setLatencySamples (latencySamples);
 
     dryDelayLength = std::max (0, latencySamples);
