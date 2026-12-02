@@ -99,7 +99,28 @@ void DDSPAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     // The pitch detection model needs a full 64ms frame to get an accurate reading.
     // Therefore the plugin latency is set to 64ms.
-    setLatencySamples ((kTotalInferenceLatency_ms / 1000.0f) * sampleRate);
+    const int latencySamples = juce::roundToInt ((kTotalInferenceLatency_ms / 1000.0) * sampleRate);
+    setLatencySamples (latencySamples);
+
+    dryDelayLength = std::max (0, latencySamples);
+    const int dryDelayCapacity = dryDelayLength + std::max (samplesPerBlock, 8192);
+    dryDelayBuffer.setSize (2, dryDelayCapacity);
+    dryDelayBuffer.clear();
+    dryDelayWritePos = 0;
+
+    smoothedOutputGain.reset (sampleRate, 0.02);
+    smoothedOutputGain.setCurrentAndTargetValue (
+        juce::Decibels::decibelsToGain (tree.getRawParameterValue ("OutputGain")->load()));
+
+    smoothedDryWet.reset (sampleRate, 0.02);
+#if ! JucePlugin_IsSynth
+    if (auto* dryWetParam = tree.getRawParameterValue ("DryWet"))
+        smoothedDryWet.setCurrentAndTargetValue (dryWetParam->load() / 100.0f);
+    else
+        smoothedDryWet.setCurrentAndTargetValue (1.0f);
+#else
+    smoothedDryWet.setCurrentAndTargetValue (1.0f);
+#endif
 
     reverb.setSampleRate (sampleRate);
 
@@ -172,11 +193,37 @@ void DDSPAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
     juce::ScopedNoDenormals noDenormals;
 
+    const int numChannels = buffer.getNumChannels();
+    const int numSamples = buffer.getNumSamples();
+
+#if ! JucePlugin_IsSynth
+    const int dryCapacity = dryDelayBuffer.getNumSamples();
+    const bool canBlendDry = (dryCapacity > dryDelayLength + numSamples) && (numChannels > 0);
+    const int blockDryWriteStart = dryDelayWritePos;
+    if (canBlendDry)
+    {
+        const int dryChannels = std::min (numChannels, dryDelayBuffer.getNumChannels());
+        for (int ch = 0; ch < dryChannels; ++ch)
+        {
+            const float* src = buffer.getReadPointer (ch);
+            float* dst = dryDelayBuffer.getWritePointer (ch);
+            int writePos = blockDryWriteStart;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                dst[writePos] = src[i];
+                if (++writePos >= dryCapacity)
+                    writePos = 0;
+            }
+        }
+        dryDelayWritePos = (blockDryWriteStart + numSamples) % dryCapacity;
+    }
+#endif
+
     // Mono mixdown.
-    if (buffer.getNumChannels() > 1)
+    if (numChannels > 1)
     {
         buffer.applyGain (0.5f);
-        buffer.addFrom (0, 0, buffer, 1, 0, buffer.getNumSamples());
+        buffer.addFrom (0, 0, buffer, 1, 0, numSamples);
     }
 
     // Enqueue input.
@@ -196,16 +243,22 @@ void DDSPAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     ddspPipeline.getNextBlock (buffer);
 
     // Convert to stereo.
-    if (buffer.getNumChannels() > 1)
+    if (numChannels > 1)
     {
-        buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
+        buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
     }
 
-    // Post-processing: modify output gain + add reverb.
+    // Post-processing: smoothed output gain, reverb, delay-compensated dry/wet mix, and safety limiter.
     {
-        const float outputGain = *tree.getRawParameterValue ("OutputGain");
-        // Apply overall gain.
-        buffer.applyGain (juce::Decibels::decibelsToGain (outputGain));
+        const float targetGain = juce::Decibels::decibelsToGain (tree.getRawParameterValue ("OutputGain")->load());
+        smoothedOutputGain.setTargetValue (targetGain);
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float gain = smoothedOutputGain.getNextValue();
+            for (int ch = 0; ch < numChannels; ++ch)
+                buffer.getWritePointer (ch)[i] *= gain;
+        }
 
         if (kEnableReverb)
         {
@@ -216,11 +269,57 @@ void DDSPAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             reverbParams.dryLevel = 1.0f;
             reverb.setParameters (reverbParams);
 
-            if (buffer.getNumChannels() == 1)
-                reverb.processMono (buffer.getWritePointer (0), buffer.getNumSamples());
-            else if (buffer.getNumChannels() == 2)
-                reverb.processStereo (buffer.getWritePointer (0), buffer.getWritePointer (1), buffer.getNumSamples());
+            if (numChannels == 1)
+                reverb.processMono (buffer.getWritePointer (0), numSamples);
+            else if (numChannels == 2)
+                reverb.processStereo (buffer.getWritePointer (0), buffer.getWritePointer (1), numSamples);
         }
+
+#if ! JucePlugin_IsSynth
+        float targetWet = 1.0f;
+        if (auto* dryWetParam = tree.getRawParameterValue ("DryWet"))
+            targetWet = juce::jlimit (0.0f, 1.0f, dryWetParam->load() / 100.0f);
+        smoothedDryWet.setTargetValue (targetWet);
+
+        if (canBlendDry)
+        {
+            int readPos = blockDryWriteStart - dryDelayLength;
+            while (readPos < 0)
+                readPos += dryCapacity;
+
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float wet = smoothedDryWet.getNextValue();
+                const float dry = 1.0f - wet;
+                for (int ch = 0; ch < numChannels; ++ch)
+                {
+                    const int dryCh = std::min (ch, dryDelayBuffer.getNumChannels() - 1);
+                    const float drySample = dryDelayBuffer.getReadPointer (dryCh)[readPos];
+                    float* out = buffer.getWritePointer (ch);
+                    out[i] = applySafetyLimiter (dry * drySample + wet * out[i]);
+                }
+                if (++readPos >= dryCapacity)
+                    readPos = 0;
+            }
+        }
+        else
+        {
+            smoothedDryWet.skip (numSamples);
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                float* out = buffer.getWritePointer (ch);
+                for (int i = 0; i < numSamples; ++i)
+                    out[i] = applySafetyLimiter (out[i]);
+            }
+        }
+#else
+        for (int ch = 0; ch < numChannels; ++ch)
+        {
+            float* out = buffer.getWritePointer (ch);
+            for (int i = 0; i < numSamples; ++i)
+                out[i] = applySafetyLimiter (out[i]);
+        }
+#endif
     }
 }
 

@@ -1,11 +1,14 @@
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 
 #include "PluginProcessor.h"
 #include "audio/MidiInputProcessor.h"
 #include "ui/ParamInfo.h"
 #include "util/Constants.h"
+#include "util/InputUtils.h"
 
 #include <gtest/gtest.h>
 
@@ -315,4 +318,63 @@ TEST (MidiInputProcessorTest, NoteOnOffAndAdsrParameters)
     for (int i = 0; i < 10; ++i)
         releasedFeatures = midi.getCurrentPredictControlsInput();
     EXPECT_NEAR (releasedFeatures.loudness_norm, 0.0f, 1e-4f);
+}
+
+TEST (SafetyLimiterTest, LinearBelowThresholdCapsPeaksAndZerosNonFinite)
+{
+    EXPECT_FLOAT_EQ (ddsp::applySafetyLimiter (0.0f), 0.0f);
+    EXPECT_FLOAT_EQ (ddsp::applySafetyLimiter (0.5f), 0.5f);
+    EXPECT_FLOAT_EQ (ddsp::applySafetyLimiter (-0.5f), -0.5f);
+    EXPECT_FLOAT_EQ (ddsp::applySafetyLimiter (0.9f), 0.9f);
+    EXPECT_FLOAT_EQ (ddsp::applySafetyLimiter (-0.9f), -0.9f);
+
+    const float posHot = ddsp::applySafetyLimiter (5.0f);
+    const float negHot = ddsp::applySafetyLimiter (-5.0f);
+    EXPECT_GT (posHot, 0.9f);
+    EXPECT_LE (posHot, 0.99f);
+    EXPECT_FLOAT_EQ (negHot, -posHot);
+
+    EXPECT_FLOAT_EQ (ddsp::applySafetyLimiter (std::numeric_limits<float>::quiet_NaN()), 0.0f);
+    EXPECT_FLOAT_EQ (ddsp::applySafetyLimiter (std::numeric_limits<float>::infinity()), 0.0f);
+    EXPECT_FLOAT_EQ (ddsp::applySafetyLimiter (-std::numeric_limits<float>::infinity()), 0.0f);
+}
+
+TEST (DryWetMixTest, ZeroPercentWetReturnsLatencyAlignedDrySignal)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 512;
+
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    DDSPAudioProcessor processor (/*singleThreaded=*/true);
+    auto* dryWetParam = processor.getValueTree().getParameter ("DryWet");
+    ASSERT_NE (dryWetParam, nullptr);
+    dryWetParam->setValueNotifyingHost (0.0f); // 0% wet -> 100% delayed dry
+
+    processor.prepareToPlay (sampleRate, blockSize);
+    const int expectedLatency = processor.getLatencySamples();
+    ASSERT_EQ (expectedLatency, 3072); // 64 ms at 48 kHz
+
+    // Process 8 blocks (4096 samples) with a single impulse at sample 0.
+    std::vector<float> output;
+    output.reserve (4096);
+    juce::MidiBuffer midiBuffer;
+    for (int block = 0; block < 8; ++block)
+    {
+        juce::AudioBuffer<float> buffer (2, blockSize);
+        buffer.clear();
+        if (block == 0)
+        {
+            buffer.setSample (0, 0, 0.5f);
+            buffer.setSample (1, 0, -0.4f);
+        }
+        processor.processBlock (buffer, midiBuffer);
+        for (int i = 0; i < blockSize; ++i)
+            output.push_back (buffer.getSample (0, i));
+    }
+
+    EXPECT_NEAR (output[static_cast<size_t> (expectedLatency)], 0.5f, 1e-4f);
+    EXPECT_NEAR (output[static_cast<size_t> (expectedLatency - 1)], 0.0f, 1e-4f);
+    EXPECT_NEAR (output[static_cast<size_t> (expectedLatency + 1)], 0.0f, 1e-4f);
+    processor.releaseResources();
 }

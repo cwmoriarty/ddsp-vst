@@ -87,6 +87,13 @@ private:
     ddsp::InferencePipeline ddspPipeline;
     juce::Reverb reverb;
 
+    // Delay-compensated dry buffer and smoothed post-processing parameters.
+    juce::AudioBuffer<float> dryDelayBuffer;
+    int dryDelayWritePos = 0;
+    int dryDelayLength = 0;
+    juce::SmoothedValue<float> smoothedOutputGain { 1.0f };
+    juce::SmoothedValue<float> smoothedDryWet { 1.0f };
+
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DDSPAudioProcessor)
 };

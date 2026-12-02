@@ -61,6 +61,12 @@ void InferencePipeline::prepareToPlay (double sr, int samplesPerBlock)
 
     midiInputProcessor.prepareToPlay (sampleRate, userHopSize);
 
+    const double modelHopRate_Hz = static_cast<double> (kModelSampleRate_Hz) / static_cast<double> (kModelHopSize);
+    smoothedHarmonicGain.reset (modelHopRate_Hz, 0.06);
+    smoothedHarmonicGain.setCurrentAndTargetValue (tree.getRawParameterValue ("HarmonicGain")->load());
+    smoothedNoiseGain.reset (modelHopRate_Hz, 0.06);
+    smoothedNoiseGain.setCurrentAndTargetValue (tree.getRawParameterValue ("NoiseGain")->load());
+
     reset();
 }
 
@@ -169,9 +175,12 @@ void InferencePipeline::render()
 
         currentPredictControlsModel->call (predictControlsInput, synthesisInput);
 
-        synthesisInput.amplitude *= *tree.getRawParameterValue ("HarmonicGain");
+        smoothedHarmonicGain.setTargetValue (tree.getRawParameterValue ("HarmonicGain")->load());
+        smoothedNoiseGain.setTargetValue (tree.getRawParameterValue ("NoiseGain")->load());
+
+        synthesisInput.amplitude *= smoothedHarmonicGain.getNextValue();
         juce::FloatVectorOperations::multiply (
-            synthesisInput.noiseAmps.data(), *tree.getRawParameterValue ("NoiseGain"), synthesisInput.noiseAmps.size());
+            synthesisInput.noiseAmps.data(), smoothedNoiseGain.getNextValue(), synthesisInput.noiseAmps.size());
 
         const auto& harmonicOutput =
             harmonicSynthesizer.render (synthesisInput.harmonics, synthesisInput.amplitude, synthesisInput.f0_hz);

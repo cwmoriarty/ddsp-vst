@@ -33,10 +33,18 @@ std::map<juce::String, std::vector<ParamInfo>> getSliderParamsInfo()
             { "Sustain", "Sustain", 0.0f, 1.0f, 1.0f, 0.01f, false, 2, "" },
             { "Release", "Release", 0.1f, 5.0f, 1.2f, 0.01f, false, 2, "s" } } },
 #endif
+#if JucePlugin_IsSynth
         { "Effects",
           { { "ReverbSize", "Reverb Size", 0.0f, 1.0f, 0.4f, 0.01f, false, 2, "" },
             { "ReverbDamping", "Reverb Damp", 0.0f, 1.0f, 0.1f, 0.01f, false, 2, "" },
             { "ReverbWet", "Reverb Wet", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "" } } }
+#else
+        { "Effects",
+          { { "ReverbSize", "Reverb Size", 0.0f, 1.0f, 0.4f, 0.01f, false, 2, "" },
+            { "ReverbDamping", "Reverb Damp", 0.0f, 1.0f, 0.1f, 0.01f, false, 2, "" },
+            { "ReverbWet", "Reverb Wet", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "" },
+            { "DryWet", "Dry / Wet", 0.0f, 100.0f, 100.0f, 1.0f, true, 0, "%" } } }
+#endif
     };
     return ret;
 }

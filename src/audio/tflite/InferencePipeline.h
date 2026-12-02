@@ -88,6 +88,8 @@ private:
     HarmonicSynthesizer harmonicSynthesizer;
     AudioFeatures predictControlsInput;
     SynthesisControls synthesisInput;
+    juce::SmoothedValue<float> smoothedHarmonicGain { 1.0f };
+    juce::SmoothedValue<float> smoothedNoiseGain { 1.0f };
 
     // MIDI input.
     MidiInputProcessor midiInputProcessor;
