@@ -100,12 +100,10 @@ void InferencePipeline::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     if (JucePlugin_IsSynth)
     {
         midiInputProcessor.processMidiMessages (midiMessages);
-
-        // TODO: move this to slider callback
-        midiInputProcessor.setAttack (*tree.getRawParameterValue ("Attack"));
-        midiInputProcessor.setDecay (*tree.getRawParameterValue ("Decay"));
-        midiInputProcessor.setSustain (*tree.getRawParameterValue ("Sustain"));
-        midiInputProcessor.setRelease (*tree.getRawParameterValue ("Release"));
+        midiInputProcessor.setAdsrParameters (*tree.getRawParameterValue ("Attack"),
+                                              *tree.getRawParameterValue ("Decay"),
+                                              *tree.getRawParameterValue ("Sustain"),
+                                              *tree.getRawParameterValue ("Release"));
     }
 
     inputRingBuffer.push (buffer);

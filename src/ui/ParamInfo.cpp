@@ -24,12 +24,12 @@ std::map<juce::String, std::vector<ParamInfo>> getSliderParamsInfo()
           { { "PitchShift", "Pitch Shift", -24, 24, 0, 1, true, 1, "st" },
             { "HarmonicGain", "Harmonics", 0.0f, 1.0f, 1.0f, 0.01f, false, 2, "" },
             { "NoiseGain", "Noise", 0.0f, 1.0f, 1.0f, 0.01f, false, 2, "" },
-            { "OutputGain", "Output Gain", -60.0f, 0.0f, 0.0f, 0.01f, false, 2, "dB" } } },
+            { "OutputGain", "Output Gain", -60.0f, 12.0f, 0.0f, 0.01f, false, 2, "dB" } } },
 #if JucePlugin_IsSynth
         // Synth mode params.
         { "Envelope",
           { { "Attack", "Attack", 0.1f, 3.0f, 0.1f, 0.01f, false, 2, "s" },
-            { "Decay", "Decay", 0.1f, 3.0f, 0.0f, 0.01f, false, 2, "s" },
+            { "Decay", "Decay", 0.1f, 3.0f, 0.1f, 0.01f, false, 2, "s" },
             { "Sustain", "Sustain", 0.0f, 1.0f, 1.0f, 0.01f, false, 2, "" },
             { "Release", "Release", 0.1f, 5.0f, 1.2f, 0.01f, false, 2, "s" } } },
 #endif

@@ -26,6 +26,7 @@ void MidiInputProcessor::prepareToPlay (double sampleRate, int blockSize)
 
     // ADSR.
     adsr.setSampleRate (sampleRate);
+    adsrInitialized = false;
 }
 
 void MidiInputProcessor::processMidiMessages (juce::MidiBuffer& midiMessages)
@@ -33,20 +34,20 @@ void MidiInputProcessor::processMidiMessages (juce::MidiBuffer& midiMessages)
     for (const auto metadata : midiMessages)
     {
         auto message = metadata.getMessage();
-        const int midiNoteNumber = static_cast<float> (message.getNoteNumber());
+        const int midiNoteNumber = message.getNoteNumber();
 
         if (message.isNoteOn())
         {
             adsr.noteOn();
 
             // TODO: Add a lock-free message queue to pass midi messages.
-            currentMidiNote.store (midiNoteNumber, std::memory_order_release);
+            currentMidiNote.store (static_cast<float> (midiNoteNumber), std::memory_order_release);
             currentMidiVelocity.store (message.getFloatVelocity(), std::memory_order_release);
         }
         if (message.isNoteOff())
         {
             // Only turn off if the current note is turned off.
-            if (midiNoteNumber == currentMidiNote.load (std::memory_order_acquire))
+            if (midiNoteNumber == static_cast<int> (currentMidiNote.load (std::memory_order_acquire)))
             {
                 adsr.noteOff();
             }
@@ -76,25 +77,46 @@ AudioFeatures MidiInputProcessor::getCurrentPredictControlsInput()
     return predictControlsInput;
 }
 
+void MidiInputProcessor::setAdsrParameters (float attackTimeSeconds,
+                                            float decayTimeSeconds,
+                                            float sustainLevel,
+                                            float releaseTimeSeconds)
+{
+    if (! adsrInitialized || adsrParams.attack != attackTimeSeconds || adsrParams.decay != decayTimeSeconds
+        || adsrParams.sustain != sustainLevel || adsrParams.release != releaseTimeSeconds)
+    {
+        adsrParams.attack = attackTimeSeconds;
+        adsrParams.decay = decayTimeSeconds;
+        adsrParams.sustain = sustainLevel;
+        adsrParams.release = releaseTimeSeconds;
+        adsr.setParameters (adsrParams);
+        adsrInitialized = true;
+    }
+}
+
 void MidiInputProcessor::setAttack (float attackTimeSeconds)
 {
     adsrParams.attack = attackTimeSeconds;
     adsr.setParameters (adsrParams);
+    adsrInitialized = true;
 }
 void MidiInputProcessor::setDecay (float decayTimeSeconds)
 {
     adsrParams.decay = decayTimeSeconds;
     adsr.setParameters (adsrParams);
+    adsrInitialized = true;
 }
 void MidiInputProcessor::setSustain (float sustainLevel)
 {
     adsrParams.sustain = sustainLevel;
     adsr.setParameters (adsrParams);
+    adsrInitialized = true;
 }
 void MidiInputProcessor::setRelease (float releaseTimeSeconds)
 {
     adsrParams.release = releaseTimeSeconds;
     adsr.setParameters (adsrParams);
+    adsrInitialized = true;
 }
 
 } // namespace ddsp
