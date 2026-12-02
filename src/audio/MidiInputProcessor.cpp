@@ -135,8 +135,7 @@ AudioFeatures MidiInputProcessor::getCurrentPredictControlsInput()
 
     const float targetNote = currentMidiNote.load (std::memory_order_acquire);
     const float glideSec = glideTimeSeconds.load (std::memory_order_acquire);
-    const float hopDurationSec =
-        currentSampleRate > 0.0 ? static_cast<float> (userHopSize / currentSampleRate) : 0.02f;
+    const float hopDurationSec = currentSampleRate > 0.0 ? static_cast<float> (userHopSize / currentSampleRate) : 0.02f;
 
     const bool shouldSnap = snapGlideToTarget.exchange (false, std::memory_order_acq_rel);
     if (! pitchInitialized || glideSec <= 1e-4f || shouldSnap)
