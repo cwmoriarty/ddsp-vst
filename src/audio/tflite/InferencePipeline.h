@@ -57,6 +57,7 @@ private:
     std::atomic<float> currentPitch = { 0.0f };
     std::atomic<float> currentRMS = { 0.0f };
     std::atomic<bool> swappingModel = false;
+    juce::SpinLock modelSwapLock;
 
     void changeModel();
 

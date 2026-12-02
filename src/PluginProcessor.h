@@ -77,8 +77,8 @@ public:
 
 private:
     bool singleThreaded = false;
-    bool modelLoaded = false;
-    int currentModel = 0;
+    std::atomic<bool> modelLoaded { false };
+    std::atomic<int> currentModel { 0 };
 
     // Param state.
     juce::AudioProcessorValueTreeState tree;

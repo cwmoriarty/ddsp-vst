@@ -107,7 +107,7 @@ void DDSPAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     else
     {
         DBG ("PrepareToPlay realtime");
-        loadModel (currentModel);
+        loadModel (currentModel.load());
     }
 
     if (! singleThreaded)
@@ -154,7 +154,7 @@ bool DDSPAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) con
 
 void DDSPAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
-    if (! modelLoaded)
+    if (! modelLoaded.load())
     {
         buffer.clear();
         return;
@@ -232,7 +232,7 @@ void DDSPAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 
     // Add model timestamp to XML.
     juce::XmlElement* modelTimestamp = parentXML.createNewChildElement ("modelTimestamp");
-    modelTimestamp->setAttribute ("timestamp", modelLibrary.getModelTimestamp (currentModel));
+    modelTimestamp->setAttribute ("timestamp", modelLibrary.getModelTimestamp (currentModel.load()));
     DBG ("Parameter count: " + juce::String (parentXML.getNumChildElements()));
     DBG (parentXML.toString());
 
@@ -241,30 +241,34 @@ void DDSPAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 
 void DDSPAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
+    if (data == nullptr || sizeInBytes <= 0)
+        return;
+
     std::unique_ptr<juce::XmlElement> xmlState (getXmlFromBinary (data, sizeInBytes));
+    if (xmlState == nullptr)
+        return;
+
     juce::XmlElement* paramsXML = xmlState->getChildByName (tree.state.getType());
     juce::XmlElement* modelTimestampXML = xmlState->getChildByName ("modelTimestamp");
 
-    if (xmlState.get() != nullptr)
-        DBG ("Parameter count: " + juce::String (xmlState->getNumChildElements()));
+    DBG ("Parameter count: " + juce::String (xmlState->getNumChildElements()));
     DBG (xmlState->toString());
+
+    if (paramsXML != nullptr)
     {
-        if (paramsXML != nullptr)
-        {
-            tree.replaceState (juce::ValueTree::fromXml (*paramsXML));
-        }
-        else
-        {
-            // This is a temp fix so that the plugin doesn't crash on loading a state from an earlier version.
-            if (xmlState->hasTagName (tree.state.getType()))
-                tree.replaceState (juce::ValueTree::fromXml (*xmlState));
-        }
-        if (modelTimestampXML != nullptr)
-        {
-            auto currentModelTimestamp = modelTimestampXML->getStringAttribute ("timestamp");
-            currentModel = modelLibrary.getModelIdx (currentModelTimestamp);
-            loadModel (currentModel);
-        }
+        tree.replaceState (juce::ValueTree::fromXml (*paramsXML));
+    }
+    else if (xmlState->hasTagName (tree.state.getType()))
+    {
+        // Backward compatibility with state saved from an earlier version.
+        tree.replaceState (juce::ValueTree::fromXml (*xmlState));
+    }
+
+    if (modelTimestampXML != nullptr)
+    {
+        auto currentModelTimestamp = modelTimestampXML->getStringAttribute ("timestamp");
+        const int modelIdx = modelLibrary.getModelIdx (currentModelTimestamp);
+        loadModel (modelIdx);
     }
 }
 
@@ -276,15 +280,19 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new DDSPAudioP
 
 void DDSPAudioProcessor::loadModel (int modelIdx)
 {
-    modelLoaded = false;
-    ddspPipeline.loadModel (modelLibrary.getModelList()[modelIdx]);
-    currentModel = modelIdx;
-    modelLoaded = true;
+    const auto& models = modelLibrary.getModelList();
+    if (modelIdx < 0 || static_cast<size_t> (modelIdx) >= models.size())
+        return;
+
+    modelLoaded.store (false);
+    ddspPipeline.loadModel (models[static_cast<size_t> (modelIdx)]);
+    currentModel.store (modelIdx);
+    modelLoaded.store (true);
 }
 
 // ----------------------------------------- GETTER METHODS ----------------------------------------
 
-int DDSPAudioProcessor::getCurrentModel() const { return currentModel; }
+int DDSPAudioProcessor::getCurrentModel() const { return currentModel.load(); }
 
 float DDSPAudioProcessor::getRMS() const { return ddspPipeline.getRMS(); }
 
@@ -296,7 +304,11 @@ float DDSPAudioProcessor::getLoudnessOffset() const { return *tree.getRawParamet
 
 const PredictControlsModel::Metadata DDSPAudioProcessor::getPredictControlsModelMetadata() const
 {
-    return PredictControlsModel::getMetadata (modelLibrary.getModelList()[currentModel]);
+    const auto& models = modelLibrary.getModelList();
+    if (models.empty())
+        return {};
+    const int idx = juce::jlimit (0, static_cast<int> (models.size()) - 1, currentModel.load());
+    return PredictControlsModel::getMetadata (models[static_cast<size_t> (idx)]);
 }
 
 juce::AudioProcessorValueTreeState& DDSPAudioProcessor::getValueTree() { return tree; }
