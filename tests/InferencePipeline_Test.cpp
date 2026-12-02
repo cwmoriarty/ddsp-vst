@@ -145,3 +145,41 @@ TEST (StateSafetyTest, NullAndCorruptStateAndInvalidModelIndex)
     processor.setStateInformation (savedState.getData(), static_cast<int> (savedState.getSize()));
     EXPECT_EQ (processor.getCurrentModel(), 1);
 }
+
+TEST (OfflineRenderTest, NonRealtimeFreezeProducesAudio)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int frameSize = 512;
+
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    juce::File inputFile = locateAsset ("ddsp_input_48k.wav");
+    ASSERT_NE (inputFile, juce::File {});
+
+    juce::AudioFormatManager formatManager;
+    formatManager.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formatManager.createReaderFor (inputFile));
+    ASSERT_NE (reader, nullptr);
+
+    // Fresh non-singleThreaded instance configured for offline freeze/bounce.
+    DDSPAudioProcessor processor (/*singleThreaded=*/false);
+    processor.setNonRealtime (true);
+    processor.prepareToPlay (sampleRate, frameSize);
+
+    juce::AudioBuffer<float> buffer (1, frameSize);
+    juce::MidiBuffer midiBuffer;
+    float peakOutput = 0.0f;
+    const int64_t totalSamples = std::min<int64_t> (reader->lengthInSamples, 48000);
+
+    for (int64_t pos = 0; pos < totalSamples; pos += frameSize)
+    {
+        buffer.clear();
+        const int numToRead = static_cast<int> (std::min<int64_t> (frameSize, totalSamples - pos));
+        reader->read (&buffer, 0, numToRead, pos, true, false);
+        processor.processBlock (buffer, midiBuffer);
+        peakOutput = std::max (peakOutput, buffer.getMagnitude (0, frameSize));
+    }
+
+    EXPECT_GT (peakOutput, 0.01f);
+    processor.releaseResources();
+}
