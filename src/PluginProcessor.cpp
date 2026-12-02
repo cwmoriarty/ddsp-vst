@@ -81,7 +81,8 @@ double DDSPAudioProcessor::getTailLengthSeconds() const { return 0.0; }
 
 int DDSPAudioProcessor::getNumPrograms()
 {
-    return std::max (1, static_cast<int> (presetManager.getPresets().size()));
+    const auto count = static_cast<int> (presetManager.getPresets().size());
+    return std::max (1, count);
 }
 
 int DDSPAudioProcessor::getCurrentProgram() { return std::max (0, presetManager.getCurrentPresetIndex()); }

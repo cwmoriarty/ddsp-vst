@@ -364,8 +364,8 @@ void TopPanelComponent::changePreset()
 
 void TopPanelComponent::showSavePresetDialog()
 {
-    auto* dialog = new juce::AlertWindow (
-        "Save Preset", "Enter a name for this preset:", juce::MessageBoxIconType::NoIcon);
+    const juce::String prompt ("Enter a name for this preset:");
+    auto* dialog = new juce::AlertWindow ("Save Preset", prompt, juce::MessageBoxIconType::NoIcon);
     auto& pm = audioProcessor.getPresetManager();
     const auto defaultName = pm.isCurrentPresetUser() ? pm.getCurrentPresetName() : juce::String ("Custom Preset");
     dialog->addTextEditor ("presetName", defaultName, "Preset name:");
@@ -373,23 +373,20 @@ void TopPanelComponent::showSavePresetDialog()
     dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
 
     juce::Component::SafePointer<TopPanelComponent> safeThis (this);
-    dialog->enterModalState (
-        true,
-        juce::ModalCallbackFunction::create (
-            [safeThis, dialog] (int result)
+    auto onComplete = [safeThis, dialog] (int result)
+    {
+        if (result == 1 && safeThis != nullptr)
+        {
+            const auto presetName = dialog->getTextEditorContents ("presetName").trim();
+            auto& presetMgr = safeThis->audioProcessor.getPresetManager();
+            if (presetName.isNotEmpty() && presetMgr.saveUserPreset (presetName))
             {
-                if (result == 1 && safeThis != nullptr)
-                {
-                    const auto presetName = dialog->getTextEditorContents ("presetName").trim();
-                    auto& presetMgr = safeThis->audioProcessor.getPresetManager();
-                    if (presetName.isNotEmpty() && presetMgr.saveUserPreset (presetName))
-                    {
-                        safeThis->fillPresetComboBox();
-                        safeThis->syncFromProcessor();
-                    }
-                }
-            }),
-        true);
+                safeThis->fillPresetComboBox();
+                safeThis->syncFromProcessor();
+            }
+        }
+    };
+    dialog->enterModalState (true, juce::ModalCallbackFunction::create (onComplete), true);
 }
 
 void TopPanelComponent::deleteCurrentPreset()

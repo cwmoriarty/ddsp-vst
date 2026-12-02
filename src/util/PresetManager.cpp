@@ -153,8 +153,8 @@ void PresetManager::scanUserPresets()
     if (! userPresetDirectory.isDirectory())
         return;
 
-    auto files = userPresetDirectory.findChildFiles (
-        juce::File::findFiles, false, juce::String ("*") + kPresetFileExtension);
+    const auto pattern = juce::String ("*") + kPresetFileExtension;
+    auto files = userPresetDirectory.findChildFiles (juce::File::findFiles, false, pattern);
     files.sort();
 
     for (const auto& file : files)
