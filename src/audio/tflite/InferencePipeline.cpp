@@ -27,13 +27,16 @@ InferencePipeline::InferencePipeline (juce::AudioProcessorValueTreeState& t)
       noiseSynthesizer (kNoiseAmpsSize, kModelHopSize),
       harmonicSynthesizer (kHarmonicsSize, kModelHopSize, kModelSampleRate_Hz)
 {
+#if ! JucePlugin_IsSynth
     featureExtractionModel = std::make_unique<FeatureExtractionModel>();
+#endif
 }
 
 InferencePipeline::~InferencePipeline() { stopTimer(); }
 
 void InferencePipeline::prepareToPlay (double sr, int samplesPerBlock)
 {
+    juce::ignoreUnused (samplesPerBlock);
     sampleRate = sr;
 
     // Calculate the hopsize and framesize of the model at the
@@ -41,8 +44,9 @@ void InferencePipeline::prepareToPlay (double sr, int samplesPerBlock)
 
     // The frame size is the amount that is copied for downsampling and is
     // independent of the amount that is removed from the buffer after processing (hopsize).
-    // Use ceil to ensure there are enough samples to correctly perform downsampling later.
-    userFrameSize = static_cast<int> (ceil (sampleRate * kModelFrameSize / kModelSampleRate_Hz));
+    // Synth mode does not run pitch extraction and only needs one hop (20 ms) of lookahead.
+    const int modelFrameSize = JucePlugin_IsSynth ? kSynthFrameSize : kModelFrameSize;
+    userFrameSize = static_cast<int> (ceil (sampleRate * modelFrameSize / kModelSampleRate_Hz));
 
     // If the hopsize of the model does not convert evenly to the user's sample rate, logic
     // must be written to handle this when advancing the pointer in the holding input buffer.

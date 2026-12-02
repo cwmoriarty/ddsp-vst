@@ -21,14 +21,19 @@ limitations under the License.
 #include "audio/tflite/ModelBase.h"
 #include "audio/tflite/ModelTypes.h"
 
+#include <array>
+
 namespace ddsp
 {
 
 class FeatureExtractionModel : public ModelBase<juce::AudioBuffer<float>, AudioFeatures>
 {
 public:
-    FeatureExtractionModel();
+    explicit FeatureExtractionModel (InferenceDelegate delegateMode = InferenceDelegate::Auto);
     void call (const juce::AudioBuffer<float>& input, AudioFeatures& output) override;
+
+private:
+    std::array<int, 4> outputTensorIndices { -1, -1, -1, -1 };
 };
 
 } // namespace ddsp

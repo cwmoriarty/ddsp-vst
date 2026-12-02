@@ -18,42 +18,77 @@ limitations under the License.
 #include "util/Constants.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace ddsp
 {
 
-PredictControlsModel::PredictControlsModel (const ModelInfo& mi)
-    : ModelBase (mi.data.begin(), mi.data.getSize(), kNumPredictControlsThreads)
+PredictControlsModel::PredictControlsModel (const ModelInfo& mi, InferenceDelegate delegateMode)
+    : ModelBase (mi.data.begin(), mi.data.getSize(), kNumPredictControlsThreads, delegateMode, true)
 {
+    cacheTensorIndices();
     reset();
+}
+
+PredictControlsModel::PredictControlsModel (SharedModelResources resources, InferenceDelegate delegateMode)
+    : ModelBase (std::move (resources), kNumPredictControlsThreads, delegateMode, true)
+{
+    cacheTensorIndices();
+    reset();
+}
+
+SharedModelResources PredictControlsModel::createSharedResources (const ModelInfo& mi, bool withWeightsCache)
+{
+    return SharedModelResources::create (mi.data.begin(), mi.data.getSize(), withWeightsCache);
+}
+
+void PredictControlsModel::cacheTensorIndices()
+{
+    if (interpreter == nullptr)
+        return;
+
+    for (int i = 0; i < static_cast<int> (interpreter->inputs().size()); ++i)
+    {
+        const std::string_view inputName (interpreter->GetInputName (i));
+        if (inputName == kInputTensorName_F0)
+            inputIdxF0 = i;
+        else if (inputName == kInputTensorName_Loudness)
+            inputIdxLoudness = i;
+        else if (inputName == kInputTensorName_State)
+            inputIdxState = i;
+        else
+            std::cerr << "Invalid tensor name: " + juce::StringRef (inputName.data()) << std::endl;
+    }
+
+    for (int i = 0; i < static_cast<int> (interpreter->outputs().size()); ++i)
+    {
+        const std::string_view outputName (interpreter->GetOutputName (i));
+        if (outputName == kOutputTensorName_Amplitude)
+            outputIdxAmplitude = i;
+        else if (outputName == kOutputTensorName_Harmonics)
+            outputIdxHarmonics = i;
+        else if (outputName == kOutputTensorName_NoiseAmps)
+            outputIdxNoiseAmps = i;
+        else if (outputName == kOutputTensorName_State)
+            outputIdxState = i;
+        else
+            std::cerr << "Invalid tensor name: " + juce::StringRef (outputName.data()) << std::endl;
+    }
 }
 
 void PredictControlsModel::call (const AudioFeatures& input, SynthesisControls& output)
 {
-    for (int i = 0; i < interpreter->inputs().size(); ++i)
-    {
-        const std::string_view inputName (interpreter->GetInputName (i));
+    if (interpreter == nullptr)
+        return;
 
-        if (inputName == kInputTensorName_F0)
-        {
-            *interpreter->typed_input_tensor<float> (i) = input.f0_norm;
-        }
-        else if (inputName == kInputTensorName_Loudness)
-        {
-            *interpreter->typed_input_tensor<float> (i) = input.loudness_norm;
-        }
-        else if (inputName == kInputTensorName_State)
-        {
-            for (int j = 0; j < gruState.size(); j++)
-            {
-                interpreter->typed_input_tensor<float> (i)[j] = gruState[j];
-            }
-        }
-        else
-        {
-            std::cerr << "Invalid tensor name: " + juce::StringRef (inputName.data()) << std::endl;
-        }
-    }
+    if (inputIdxF0 >= 0)
+        *interpreter->typed_input_tensor<float> (inputIdxF0) = input.f0_norm;
+    if (inputIdxLoudness >= 0)
+        *interpreter->typed_input_tensor<float> (inputIdxLoudness) = input.loudness_norm;
+    if (inputIdxState >= 0)
+        std::memcpy (interpreter->typed_input_tensor<float> (inputIdxState),
+                     gruState.data(),
+                     gruState.size() * sizeof (float));
 
     // Run tflite graph computation on input.
     if (auto status = interpreter->Invoke(); status != kTfLiteOk)
@@ -61,40 +96,20 @@ void PredictControlsModel::call (const AudioFeatures& input, SynthesisControls& 
         std::cerr << "Failed to compute, status code: " << status << std::endl;
     }
 
-    for (int i = 0; i < interpreter->outputs().size(); ++i)
-    {
-        const std::string_view outputName (interpreter->GetOutputName (i));
-
-        if (outputName == kOutputTensorName_Amplitude)
-        {
-            output.amplitude = *interpreter->typed_output_tensor<float> (i);
-        }
-        else if (outputName == kOutputTensorName_Harmonics)
-        {
-            for (int j = 0; j < kHarmonicsSize; j++)
-            {
-                output.harmonics[j] = interpreter->typed_output_tensor<float> (i)[j];
-            }
-        }
-        else if (outputName == kOutputTensorName_NoiseAmps)
-        {
-            for (int j = 0; j < kNoiseAmpsSize; j++)
-            {
-                output.noiseAmps[j] = interpreter->typed_output_tensor<float> (i)[j];
-            }
-        }
-        else if (outputName == kOutputTensorName_State)
-        {
-            for (int j = 0; j < gruState.size(); j++)
-            {
-                gruState[j] = interpreter->typed_output_tensor<float> (i)[j];
-            }
-        }
-        else
-        {
-            std::cerr << "Invalid tensor name: " + juce::StringRef (outputName.data()) << std::endl;
-        }
-    }
+    if (outputIdxAmplitude >= 0)
+        output.amplitude = *interpreter->typed_output_tensor<float> (outputIdxAmplitude);
+    if (outputIdxHarmonics >= 0)
+        std::memcpy (output.harmonics.data(),
+                     interpreter->typed_output_tensor<float> (outputIdxHarmonics),
+                     static_cast<size_t> (kHarmonicsSize) * sizeof (float));
+    if (outputIdxNoiseAmps >= 0)
+        std::memcpy (output.noiseAmps.data(),
+                     interpreter->typed_output_tensor<float> (outputIdxNoiseAmps),
+                     static_cast<size_t> (kNoiseAmpsSize) * sizeof (float));
+    if (outputIdxState >= 0)
+        std::memcpy (gruState.data(),
+                     interpreter->typed_output_tensor<float> (outputIdxState),
+                     gruState.size() * sizeof (float));
 
     for (int i = 0; i < kHarmonicsSize; ++i)
     {

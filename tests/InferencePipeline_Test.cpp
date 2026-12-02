@@ -1,11 +1,15 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <iostream>
 #include <limits>
 #include <memory>
 
 #include "PluginProcessor.h"
 #include "audio/MidiInputProcessor.h"
+#include "audio/tflite/FeatureExtractionModel.h"
+#include "audio/tflite/PredictControlsModel.h"
 #include "ui/ParamInfo.h"
 #include "util/Constants.h"
 #include "util/InputUtils.h"
@@ -377,4 +381,119 @@ TEST (DryWetMixTest, ZeroPercentWetReturnsLatencyAlignedDrySignal)
     EXPECT_NEAR (output[static_cast<size_t> (expectedLatency - 1)], 0.0f, 1e-4f);
     EXPECT_NEAR (output[static_cast<size_t> (expectedLatency + 1)], 0.0f, 1e-4f);
     processor.releaseResources();
+}
+
+TEST (DelegateBenchmarkTest, CompareCpuAndXnnpackDelegatesAndSharedWeightsCache)
+{
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    ddsp::ModelLibrary library;
+    ASSERT_FALSE (library.getModelList().empty());
+    const auto& fluteInfo = library.getModelList().front();
+
+    ddsp::AudioFeatures testInput {};
+    testInput.f0_hz = 440.0f;
+    testInput.f0_norm = ddsp::normalizedPitch (440.0f);
+    testInput.loudness_norm = 0.75f;
+
+    auto benchPredict = [&] (ddsp::InferenceDelegate mode, const char* label, ddsp::SynthesisControls& lastOut)
+    {
+        ddsp::PredictControlsModel model (fluteInfo, mode);
+        ddsp::SynthesisControls out {};
+        for (int i = 0; i < 5; ++i)
+            model.call (testInput, out);
+        model.reset();
+
+        constexpr int kIters = 100;
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < kIters; ++i)
+            model.call (testInput, out);
+        const auto elapsedUs =
+            std::chrono::duration_cast<std::chrono::microseconds> (std::chrono::steady_clock::now() - start).count();
+
+        lastOut = out;
+        std::cout << "[BENCH PredictControls] " << label << " (" << model.getActiveDelegateName()
+                  << "): " << (static_cast<double> (elapsedUs) / kIters) << " us/hop" << std::endl;
+        return model.getActiveDelegateName();
+    };
+
+    ddsp::SynthesisControls cpuOut {}, fp32Out {}, fp16Out {};
+    EXPECT_EQ (benchPredict (ddsp::InferenceDelegate::Cpu, "CPU", cpuOut), "cpu");
+    const auto fp32Name = benchPredict (ddsp::InferenceDelegate::XnnpackFp32, "XNNPACK FP32", fp32Out);
+    const auto fp16Name = benchPredict (ddsp::InferenceDelegate::XnnpackFp16, "XNNPACK FP16", fp16Out);
+
+#ifdef TFLITE_BUILD_WITH_XNNPACK_DELEGATE
+    EXPECT_EQ (fp32Name, "xnnpack_fp32");
+    EXPECT_EQ (fp16Name, "xnnpack_fp16");
+#else
+    juce::ignoreUnused (fp32Name, fp16Name);
+#endif
+
+    // FP32 XNNPACK must closely match CPU reference output.
+    EXPECT_NEAR (fp32Out.amplitude, cpuOut.amplitude, 1e-3f);
+    EXPECT_TRUE (std::isfinite (fp16Out.amplitude));
+    float maxFp32Diff = 0.0f;
+    float maxFp16Diff = 0.0f;
+    for (int i = 0; i < ddsp::kHarmonicsSize; ++i)
+    {
+        maxFp32Diff = std::max (maxFp32Diff, std::abs (fp32Out.harmonics[i] - cpuOut.harmonics[i]));
+        maxFp16Diff = std::max (maxFp16Diff, std::abs (fp16Out.harmonics[i] - cpuOut.harmonics[i]));
+    }
+    std::cout << "[BENCH PredictControls] max harmonic diff vs CPU: FP32=" << maxFp32Diff
+              << " FP16=" << maxFp16Diff << std::endl;
+    EXPECT_LT (maxFp32Diff, 1e-3f);
+
+    // FeatureExtractionModel benchmark (CPU vs XNNPACK FP32 vs FP16).
+    juce::AudioBuffer<float> sineFrame (1, ddsp::kModelFrameSize);
+    for (int i = 0; i < ddsp::kModelFrameSize; ++i)
+        sineFrame.setSample (
+            0, i, 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * i / ddsp::kModelSampleRate_Hz));
+
+    auto benchExtract = [&] (ddsp::InferenceDelegate mode, const char* label, ddsp::AudioFeatures& lastOut)
+    {
+        ddsp::FeatureExtractionModel model (mode);
+        ddsp::AudioFeatures out {};
+        for (int i = 0; i < 3; ++i)
+            model.call (sineFrame, out);
+
+        constexpr int kIters = 50;
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < kIters; ++i)
+            model.call (sineFrame, out);
+        const auto elapsedUs =
+            std::chrono::duration_cast<std::chrono::microseconds> (std::chrono::steady_clock::now() - start).count();
+
+        lastOut = out;
+        std::cout << "[BENCH FeatureExtraction] " << label << " (" << model.getActiveDelegateName()
+                  << "): " << (static_cast<double> (elapsedUs) / kIters) << " us/hop, f0=" << out.f0_hz << " Hz"
+                  << std::endl;
+    };
+
+    ddsp::AudioFeatures extCpu {}, extFp32 {}, extFp16 {};
+    benchExtract (ddsp::InferenceDelegate::Cpu, "CPU", extCpu);
+    benchExtract (ddsp::InferenceDelegate::XnnpackFp32, "XNNPACK FP32", extFp32);
+    benchExtract (ddsp::InferenceDelegate::XnnpackFp16, "XNNPACK FP16", extFp16);
+    EXPECT_NEAR (extFp32.f0_hz, extCpu.f0_hz, 2.0f);
+    EXPECT_NEAR (extFp32.f0_hz, 440.0f, 15.0f);
+
+    // Verify multiple PredictControlsModel instances share one FlatBufferModel + XNNPACK weights cache safely.
+    auto sharedFp32 = ddsp::PredictControlsModel::createSharedResources (fluteInfo, true);
+    ddsp::PredictControlsModel voiceA (sharedFp32, ddsp::InferenceDelegate::XnnpackFp32);
+    ddsp::PredictControlsModel voiceB (sharedFp32, ddsp::InferenceDelegate::XnnpackFp32);
+
+    ddsp::SynthesisControls outA {}, outB {};
+    voiceA.call (testInput, outA);
+    voiceB.call (testInput, outB);
+    EXPECT_FLOAT_EQ (outA.amplitude, outB.amplitude);
+    EXPECT_GT (outA.amplitude, 0.0f);
+
+    auto sharedFp16 = ddsp::PredictControlsModel::createSharedResources (fluteInfo, true);
+    ddsp::PredictControlsModel voiceC (sharedFp16, ddsp::InferenceDelegate::XnnpackFp16);
+    ddsp::PredictControlsModel voiceD (sharedFp16, ddsp::InferenceDelegate::XnnpackFp16);
+
+    ddsp::SynthesisControls outC {}, outD {};
+    voiceC.call (testInput, outC);
+    voiceD.call (testInput, outD);
+    EXPECT_FLOAT_EQ (outC.amplitude, outD.amplitude);
+    EXPECT_GT (outC.amplitude, 0.0f);
 }
