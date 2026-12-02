@@ -45,6 +45,11 @@ jobs:
             arch: x86_64
             pluginval_zip: pluginval_Windows.zip
             pluginval_bin: ./pluginval.exe
+          - label: Linux-x86_64
+            os: ubuntu-latest
+            arch: x86_64
+            pluginval_zip: pluginval_Linux.zip
+            pluginval_bin: ./pluginval
 
     steps:
       - name: Checkout code
@@ -55,6 +60,29 @@ jobs:
       - name: Install Ninja (macOS)
         if: runner.os == 'macOS'
         run: brew install ninja
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build \
+            pkg-config \
+            xvfb \
+            libasound2-dev \
+            libjack-jackd2-dev \
+            libcurl4-openssl-dev \
+            libfreetype-dev \
+            libfontconfig1-dev \
+            libx11-dev \
+            libxcomposite-dev \
+            libxcursor-dev \
+            libxext-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            libxrender-dev \
+            libgtk-3-dev \
+            libglu1-mesa-dev
 
       - name: Init repo (download DDSP models)
         shell: bash
@@ -69,11 +97,20 @@ jobs:
         shell: pwsh
         run: cmake -B ${{ env.BUILD_DIR }} -S . -A x64
 
+      - name: Configure (Linux)
+        if: runner.os == 'Linux'
+        run: cmake -B ${{ env.BUILD_DIR }} -S . -G Ninja -DCMAKE_BUILD_TYPE=Release
+
       - name: Build
         run: cmake --build ${{ env.BUILD_DIR }} --config Release --parallel
 
       - name: Run unit tests
+        if: runner.os != 'Linux'
         run: ctest --test-dir ${{ env.BUILD_DIR }} -C Release --output-on-failure
+
+      - name: Run unit tests (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ctest --test-dir ${{ env.BUILD_DIR }} -C Release --output-on-failure
 
       - name: Package artifacts (macOS)
         if: runner.os == 'macOS'
@@ -100,6 +137,17 @@ jobs:
           Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth.exe" "$stage/"
           Compress-Archive -Path $stage -DestinationPath "${stage}.zip" -Force
 
+      - name: Package artifacts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          STAGE="DDSP-VST-linux-${{ matrix.arch }}"
+          mkdir -p "$STAGE"
+          cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth" "$STAGE/"
+          zip -r "${STAGE}.zip" "$STAGE"
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -113,10 +161,20 @@ jobs:
         run: |
           curl -fLO "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/${{ matrix.pluginval_zip }}"
           unzip -o "${{ matrix.pluginval_zip }}"
+          chmod +x "${{ matrix.pluginval_bin }}" || true
 
       - name: Validate VST3 plugins with Pluginval
+        if: runner.os != 'Linux'
         working-directory: ${{ env.BUILD_DIR }}
         shell: bash
         run: |
           "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.SYNTH_VST3_PATH }}"
           "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.EFFECT_VST3_PATH }}"
+
+      - name: Validate VST3 plugins with Pluginval (Linux)
+        if: runner.os == 'Linux'
+        working-directory: ${{ env.BUILD_DIR }}
+        shell: bash
+        run: |
+          xvfb-run -a "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.SYNTH_VST3_PATH }}"
+          xvfb-run -a "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.EFFECT_VST3_PATH }}"

@@ -18,8 +18,13 @@ set(DDSP_PROJECT_VERSION 1.1.0)
 set(DDSP_PROJECT_DESC "DDSP audio effect and synthesis plugins")
 set(DDSP_COMPANY_NAME "Magenta")
 set(DDSP_PLUGIN_MANU_CODE Mage)
-set(DDSP_PLUGIN_FORMATS AU VST3 Standalone)
+if(APPLE)
+    set(DDSP_PLUGIN_FORMATS AU VST3 Standalone)
+else()
+    set(DDSP_PLUGIN_FORMATS VST3 Standalone)
+endif()
 set(DDSP_CXX_STD cxx_std_20)
+option(DDSP_COPY_PLUGIN "Copy built plugins into system plugin directories after build" OFF)
 
 message(STATUS "~~~~~~~~~ DDSP VST ~~~~~~~~~")
 message(STATUS "VERSION: ${DDSP_PROJECT_VERSION}")
@@ -75,9 +80,6 @@ if(APPLE)
         endif()
     endif()
 
-    # Allow callers to opt in to copying built plugins into ~/Library/Audio/Plug-Ins.
-    option(DDSP_COPY_PLUGIN "Copy built plugins into system plugin directories after build" OFF)
-
     # XNNPACK is incompatible with Xcode, use it only during development.
     # Build with CMake or Ninja for release.
     if(CMAKE_GENERATOR STREQUAL "Xcode")
@@ -86,5 +88,7 @@ if(APPLE)
 elseif(WIN32)
     # Static linking on Windows.
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    option(DDSP_COPY_PLUGIN "Copy built plugins into system plugin directories after build" OFF)
+elseif(UNIX)
+    # Static dependencies (TFLite, Assets) must be PIC to link into Linux .vst3 shared objects.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
