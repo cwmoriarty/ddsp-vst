@@ -116,13 +116,14 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           STAGE="DDSP-VST-macos-${{ matrix.arch }}"
-          mkdir -p "$STAGE"
+          mkdir -p "$STAGE/Models"
           ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$STAGE/DDSP Effect.vst3"
           ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/AU/DDSP Effect.component" "$STAGE/DDSP Effect.component"
           ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect.app" "$STAGE/DDSP Effect.app"
           ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$STAGE/DDSP Synth.vst3"
           ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/AU/DDSP Synth.component" "$STAGE/DDSP Synth.component"
           ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth.app" "$STAGE/DDSP Synth.app"
+          cp models/ddsp/*.tflite models/ddsp/LICENSE "$STAGE/Models/"
           ditto -c -k --sequesterRsrc --keepParent "$STAGE" "${STAGE}.zip"
 
       - name: Package artifacts (Windows)
@@ -130,22 +131,24 @@ jobs:
         shell: pwsh
         run: |
           $stage = "DDSP-VST-windows-x86_64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage/Models" | Out-Null
           Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$stage/"
           Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect.exe" "$stage/"
           Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$stage/"
           Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth.exe" "$stage/"
+          Copy-Item "models/ddsp/*.tflite", "models/ddsp/LICENSE" "$stage/Models/"
           Compress-Archive -Path $stage -DestinationPath "${stage}.zip" -Force
 
       - name: Package artifacts (Linux)
         if: runner.os == 'Linux'
         run: |
           STAGE="DDSP-VST-linux-${{ matrix.arch }}"
-          mkdir -p "$STAGE"
+          mkdir -p "$STAGE/Models"
           cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$STAGE/"
           cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect" "$STAGE/"
           cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$STAGE/"
           cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth" "$STAGE/"
+          cp models/ddsp/*.tflite models/ddsp/LICENSE "$STAGE/Models/"
           zip -r "${STAGE}.zip" "$STAGE"
 
       - name: Upload build artifacts

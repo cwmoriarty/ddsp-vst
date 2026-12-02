@@ -36,7 +36,16 @@ TopPanelComponent::TopPanelComponent (DDSPAudioProcessor& p) : audioProcessor (p
     modelList->setColour (juce::ComboBox::arrowColourId, juce::Colour (DDSPColourPalette::kMagenta));
 
     fillComboBox();
-    modelList->setSelectedId (audioProcessor.getCurrentModel() + 1, juce::dontSendNotification);
+    const auto numModels = audioProcessor.getModelLibrary().getModelList().size();
+    if (numModels > 0)
+    {
+        const int idx = juce::jlimit (0, static_cast<int> (numModels) - 1, audioProcessor.getCurrentModel());
+        modelList->setSelectedId (idx + 1, juce::dontSendNotification);
+    }
+    else
+    {
+        modelList->setTextWhenNothingSelected (TRANS ("No models found (open folder)"));
+    }
 
     lookAndFeel.setColour (juce::PopupMenu::backgroundColourId, juce::Colours::white);
     lookAndFeel.setColour (juce::PopupMenu::highlightedBackgroundColourId,
@@ -228,8 +237,12 @@ void TopPanelComponent::resized()
 
 void TopPanelComponent::changeDDSPModel()
 {
-    audioProcessor.loadModel (modelList->getSelectedId() - 1);
-    sendChangeMessage();
+    const int selectedIdx = modelList->getSelectedId() - 1;
+    if (selectedIdx >= 0)
+    {
+        audioProcessor.loadModel (selectedIdx);
+        sendChangeMessage();
+    }
 }
 
 void TopPanelComponent::openFileBrowser() { audioProcessor.getModelLibrary().getPathToUserModels().startAsProcess(); }
@@ -239,15 +252,22 @@ void TopPanelComponent::refreshModels()
     audioProcessor.getModelLibrary().searchPathForModels();
     fillComboBox();
 
-    // If the user removes models while in use, go back to using flute. Maybe we should have a
-    // "No Model Loaded" state?
-    if (audioProcessor.getCurrentModel() > audioProcessor.getModelLibrary().getModelList().size() - 1)
+    const auto numModels = audioProcessor.getModelLibrary().getModelList().size();
+    if (numModels == 0)
+    {
+        modelList->setTextWhenNothingSelected (TRANS ("No models found (open folder)"));
+        return;
+    }
+
+    // If the user removes models while in use, fall back to the first available model.
+    const int currentIdx = audioProcessor.getCurrentModel();
+    if (currentIdx < 0 || static_cast<size_t> (currentIdx) >= numModels)
     {
         modelList->setSelectedId (1);
     }
     else
     {
-        modelList->setSelectedId (audioProcessor.getCurrentModel() + 1, juce::dontSendNotification);
+        modelList->setSelectedId (currentIdx + 1, juce::dontSendNotification);
     }
 }
 

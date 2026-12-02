@@ -193,6 +193,17 @@ TEST (ModelLibraryTest, LoadsBinaryUserModelAndRejectsCorruptFile)
 {
     juce::ScopedJuceInitialiser_GUI juce_framework;
 
+    ddsp::ModelLibrary library;
+    ASSERT_TRUE (library.getPathToBundledModels().isDirectory());
+    ASSERT_EQ (library.getModelList().size(), static_cast<size_t> (ddsp::kNumEmbeddedPredictControlsModels));
+    EXPECT_EQ (library.getModelList().front().name, juce::String ("Flute"));
+
+    const juce::File bundledFlute = library.getPathToBundledModels().getChildFile ("Flute.tflite");
+    ASSERT_TRUE (bundledFlute.existsAsFile());
+    juce::MemoryBlock fluteBytes;
+    ASSERT_TRUE (bundledFlute.loadFileAsData (fluteBytes));
+    ASSERT_GT (fluteBytes.getSize(), 0u);
+
     juce::File tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
                              .getNonexistentChildFile ("ddsp_model_library_test_", "", false);
     ASSERT_TRUE (tempDir.createDirectory().wasOk());
@@ -204,13 +215,12 @@ TEST (ModelLibraryTest, LoadsBinaryUserModelAndRejectsCorruptFile)
     } cleanup { tempDir };
 
     juce::File validModelFile = tempDir.getChildFile ("CustomFlute.tflite");
-    ASSERT_TRUE (validModelFile.replaceWithData (BinaryData::Flute_tflite, BinaryData::Flute_tfliteSize));
+    ASSERT_TRUE (validModelFile.replaceWithData (fluteBytes.getData(), fluteBytes.getSize()));
 
     juce::File corruptModelFile = tempDir.getChildFile ("CorruptModel.tflite");
     const char corruptBytes[] = "not-a-valid-flatbuffer-model";
     ASSERT_TRUE (corruptModelFile.replaceWithData (corruptBytes, sizeof (corruptBytes)));
 
-    ddsp::ModelLibrary library;
     library.setShowAlerts (false);
     library.setPathToUserModels (tempDir);
     library.searchPathForModels();
@@ -220,9 +230,34 @@ TEST (ModelLibraryTest, LoadsBinaryUserModelAndRejectsCorruptFile)
 
     const auto& customModel = models.back();
     EXPECT_EQ (customModel.name, juce::String ("CustomFlute"));
-    EXPECT_EQ (customModel.data.getSize(), static_cast<size_t> (BinaryData::Flute_tfliteSize));
-    EXPECT_EQ (std::memcmp (customModel.data.getData(), BinaryData::Flute_tflite, BinaryData::Flute_tfliteSize), 0);
+    EXPECT_EQ (customModel.data.getSize(), fluteBytes.getSize());
+    EXPECT_EQ (std::memcmp (customModel.data.getData(), fluteBytes.getData(), fluteBytes.getSize()), 0);
     EXPECT_EQ (customModel.timestamp, models.front().timestamp);
+}
+
+TEST (ModelLibraryTest, HandlesEmptyModelDirectoriesSafely)
+{
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    juce::File emptyDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                              .getNonexistentChildFile ("ddsp_empty_models_test_", "", false);
+    ASSERT_TRUE (emptyDir.createDirectory().wasOk());
+
+    struct DirCleanup
+    {
+        juce::File dir;
+        ~DirCleanup() { dir.deleteRecursively(); }
+    } cleanup { emptyDir };
+
+    ddsp::ModelLibrary library;
+    library.setShowAlerts (false);
+    library.setPathToBundledModels (emptyDir);
+    library.setPathToUserModels (emptyDir);
+    library.reloadModels();
+
+    EXPECT_TRUE (library.getModelList().empty());
+    EXPECT_EQ (library.getModelTimestamp (0), juce::String (""));
+    EXPECT_EQ (library.getModelIdx ("missing"), 0);
 }
 
 TEST (ParamInfoTest, DefaultsWithinRangeAndOutputGainSupportsBoost)

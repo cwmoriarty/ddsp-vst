@@ -42,8 +42,11 @@ public:
     int getModelIdx (juce::String modelName);
     juce::String getModelTimestamp (int modelIdx);
     void searchPathForModels();
+    void reloadModels();
     juce::File getPathToUserModels();
+    juce::File getPathToBundledModels() const;
     void setPathToUserModels (const juce::File& dir);
+    void setPathToBundledModels (const juce::File& dir);
     void setShowAlerts (bool enabled) { showAlerts = enabled; }
     const std::vector<ModelInfo>& getModelList() const { return models; }
 
@@ -51,11 +54,15 @@ private:
     bool validateModel (const ModelInfo& modelInfo);
     void showAlertWindow (juce::String modelName, juce::StringArray messages);
     void setPathToUserModels();
-    void loadEmbeddedModels();
+    juce::File resolveBundledModelsDir() const;
+    void loadBundledModels();
+    bool loadModelFile (const juce::File& modelFile, bool validate);
     void clearUserModels();
     juce::String loadModelTimestamp (const char* modelDataPtr, size_t dataSize);
 
     std::vector<ModelInfo> models;
+    size_t numBundledModels = 0;
+    juce::File pathToBundledModels;
     juce::File pathToUserModels;
     bool showAlerts = true;
 };
