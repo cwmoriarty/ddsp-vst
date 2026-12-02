@@ -19,6 +19,8 @@ limitations under the License.
 #include "Constants.h"
 #include "JuceHeader.h"
 
+#include <cmath>
+
 namespace ddsp
 {
 
@@ -76,6 +78,25 @@ static inline float getFreqFromNoteAndBend (int midiNote, int pitchBend)
     const float f0_Hz = std::pow (2.0f, noteInOctave + pitchBendInOctave) * kFreqA4_Hz;
 
     return f0_Hz;
+}
+
+// Transparent soft-knee safety limiter: linear below threshold (0.9),
+// smoothly saturating peaks toward ceiling (0.99) and zeroing non-finite samples.
+static inline float applySafetyLimiter (float sample)
+{
+    if (! std::isfinite (sample))
+        return 0.0f;
+
+    constexpr float kThreshold = 0.9f;
+    constexpr float kCeiling = 0.99f;
+    constexpr float kHeadroom = kCeiling - kThreshold;
+
+    const float absSample = std::abs (sample);
+    if (absSample <= kThreshold)
+        return sample;
+
+    const float shaped = kThreshold + kHeadroom * std::tanh ((absSample - kThreshold) / kHeadroom);
+    return sample >= 0.0f ? shaped : -shaped;
 }
 
 } // namespace ddsp
