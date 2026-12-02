@@ -143,8 +143,11 @@ void InferencePipeline::getNextBlock (juce::AudioBuffer<float>& bufferToFill)
     }
 }
 
-void InferencePipeline::renderSynthHop (
-    float harmonicGain, float noiseGain, int pitchShift, float inputPitch, float inputGain)
+void InferencePipeline::renderSynthHop (float harmonicGain,
+                                        float noiseGain,
+                                        int pitchShift,
+                                        float inputPitch,
+                                        float inputGain)
 {
     midiInputProcessor.getVoiceControlFeatures (voiceFeatures);
     synthesisBuffer.clear();
@@ -215,8 +218,11 @@ void InferencePipeline::renderSynthHop (
     currentRMS.store (dominantLoudness);
 }
 
-void InferencePipeline::renderEffectHop (
-    float harmonicGain, float noiseGain, int pitchShift, float inputPitch, float inputGain)
+void InferencePipeline::renderEffectHop (float harmonicGain,
+                                         float noiseGain,
+                                         int pitchShift,
+                                         float inputPitch,
+                                         float inputGain)
 {
     // 2a: Downsample user frame's worth of input buffer.
     jassert (modelInputBuffer.getNumSamples() == userFrameSize);
