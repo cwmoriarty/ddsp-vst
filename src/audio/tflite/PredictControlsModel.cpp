@@ -86,9 +86,10 @@ void PredictControlsModel::call (const AudioFeatures& input, SynthesisControls& 
     if (inputIdxLoudness >= 0)
         *interpreter->typed_input_tensor<float> (inputIdxLoudness) = input.loudness_norm;
     if (inputIdxState >= 0)
-        std::memcpy (interpreter->typed_input_tensor<float> (inputIdxState),
-                     gruState.data(),
-                     gruState.size() * sizeof (float));
+    {
+        auto* dst = interpreter->typed_input_tensor<float> (inputIdxState);
+        std::memcpy (dst, gruState.data(), gruState.size() * sizeof (float));
+    }
 
     // Run tflite graph computation on input.
     if (auto status = interpreter->Invoke(); status != kTfLiteOk)
