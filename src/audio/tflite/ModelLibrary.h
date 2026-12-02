@@ -43,10 +43,12 @@ public:
     juce::String getModelTimestamp (int modelIdx);
     void searchPathForModels();
     juce::File getPathToUserModels();
+    void setPathToUserModels (const juce::File& dir);
+    void setShowAlerts (bool enabled) { showAlerts = enabled; }
     const std::vector<ModelInfo>& getModelList() const { return models; }
 
 private:
-    bool validateModel (ModelInfo modelInfo);
+    bool validateModel (const ModelInfo& modelInfo);
     void showAlertWindow (juce::String modelName, juce::StringArray messages);
     void setPathToUserModels();
     void loadEmbeddedModels();
@@ -55,6 +57,7 @@ private:
 
     std::vector<ModelInfo> models;
     juce::File pathToUserModels;
+    bool showAlerts = true;
 };
 
 } // namespace ddsp

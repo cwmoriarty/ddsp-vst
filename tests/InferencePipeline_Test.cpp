@@ -1,6 +1,8 @@
+#include <cstring>
 #include <memory>
 
 #include "PluginProcessor.h"
+#include "util/Constants.h"
 
 #include <gtest/gtest.h>
 
@@ -182,4 +184,40 @@ TEST (OfflineRenderTest, NonRealtimeFreezeProducesAudio)
 
     EXPECT_GT (peakOutput, 0.01f);
     processor.releaseResources();
+}
+
+TEST (ModelLibraryTest, LoadsBinaryUserModelAndRejectsCorruptFile)
+{
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    juce::File tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("ddsp_model_library_test_", "", false);
+    ASSERT_TRUE (tempDir.createDirectory().wasOk());
+
+    struct DirCleanup
+    {
+        juce::File dir;
+        ~DirCleanup() { dir.deleteRecursively(); }
+    } cleanup { tempDir };
+
+    juce::File validModelFile = tempDir.getChildFile ("CustomFlute.tflite");
+    ASSERT_TRUE (validModelFile.replaceWithData (BinaryData::Flute_tflite, BinaryData::Flute_tfliteSize));
+
+    juce::File corruptModelFile = tempDir.getChildFile ("CorruptModel.tflite");
+    const char corruptBytes[] = "not-a-valid-flatbuffer-model";
+    ASSERT_TRUE (corruptModelFile.replaceWithData (corruptBytes, sizeof (corruptBytes)));
+
+    ddsp::ModelLibrary library;
+    library.setShowAlerts (false);
+    library.setPathToUserModels (tempDir);
+    library.searchPathForModels();
+
+    const auto& models = library.getModelList();
+    ASSERT_EQ (models.size(), static_cast<size_t> (ddsp::kNumEmbeddedPredictControlsModels + 1));
+
+    const auto& customModel = models.back();
+    EXPECT_EQ (customModel.name, juce::String ("CustomFlute"));
+    EXPECT_EQ (customModel.data.getSize(), static_cast<size_t> (BinaryData::Flute_tfliteSize));
+    EXPECT_EQ (std::memcmp (customModel.data.getData(), BinaryData::Flute_tflite, BinaryData::Flute_tfliteSize), 0);
+    EXPECT_EQ (customModel.timestamp, models.front().timestamp);
 }
