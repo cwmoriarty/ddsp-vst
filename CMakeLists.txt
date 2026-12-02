@@ -35,9 +35,8 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 option(JUCE_BUILD_EXTRAS "Build JUCE Extras" OFF)
 option(JUCE_BUILD_EXAMPLES "Build JUCE Examples" OFF)
-option(JUCE_ENABLE_MODULE_SOURCE_GROUPS "Enable Module Source Groups" ON)
-option(JUCE_DISABLE_ASSERTIONS "Disable JUCE assertions / DBG even in debug mode" OFF)
 option(JUCE_ENABLE_MODULE_SOURCE_GROUPS "Show all module sources in IDE projects" ON)
+option(JUCE_DISABLE_ASSERTIONS "Disable JUCE assertions / DBG even in debug mode" OFF)
 
 if(JUCE_DISABLE_ASSERTIONS)
     list(APPEND DDSP_JUCE_COMPILE_DEFS JUCE_DISABLE_ASSERTIONS=1)
@@ -162,6 +161,14 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
 
 juce_add_console_app(${DDSP_UNIT_TEST_TARGET} PRODUCT_NAME "DDSP Unit Test Runner")
+# DDSPEffect exports JUCE_STANDALONE_APPLICATION=JucePlugin_Build_Standalone;
+# remove the duplicate definition added by juce_add_console_app to avoid macro redefinition warnings.
+get_target_property(_test_compile_defs ${DDSP_UNIT_TEST_TARGET} COMPILE_DEFINITIONS)
+if(_test_compile_defs)
+    list(REMOVE_ITEM _test_compile_defs "JUCE_STANDALONE_APPLICATION=1")
+    set_target_properties(${DDSP_UNIT_TEST_TARGET} PROPERTIES COMPILE_DEFINITIONS "${_test_compile_defs}")
+endif()
+target_compile_definitions(${DDSP_UNIT_TEST_TARGET} PRIVATE JucePlugin_Build_Standalone=1)
 target_sources(${DDSP_UNIT_TEST_TARGET} PRIVATE ${DDSP_TEST_SOURCES})
 
 target_include_directories(${DDSP_UNIT_TEST_TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

@@ -138,10 +138,8 @@ void ModelLibrary::searchPathForModels()
 
             const auto* dataPtr = static_cast<const char*> (fileData.getData());
             const size_t dataSize = fileData.getSize();
-            ModelInfo modelInfo (m.getFileNameWithoutExtension(),
-                                 loadModelTimestamp (dataPtr, dataSize),
-                                 dataPtr,
-                                 dataSize);
+            const auto timestamp = loadModelTimestamp (dataPtr, dataSize);
+            ModelInfo modelInfo (m.getFileNameWithoutExtension(), timestamp, dataPtr, dataSize);
 
             if (validateModel (modelInfo))
                 models.emplace_back (modelInfo);
