@@ -91,13 +91,25 @@ void DDSPAudioProcessor::changeProgramName (int index, const juce::String& newNa
 //==============================================================================
 void DDSPAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    // Stop any active background timer before reconfiguring or resetting the pipeline.
+    if (ddspPipeline.isTimerRunning())
+    {
+        ddspPipeline.stopTimer();
+    }
+
     // The pitch detection model needs a full 64ms frame to get an accurate reading.
-    // Therefore the pulgin latency is set to 64ms.
+    // Therefore the plugin latency is set to 64ms.
     setLatencySamples ((kTotalInferenceLatency_ms / 1000.0f) * sampleRate);
 
     reverb.setSampleRate (sampleRate);
 
     ddspPipeline.prepareToPlay (sampleRate, samplesPerBlock);
+
+    // Always ensure the active model is loaded, including on fresh offline freeze/bounce instances.
+    if (! modelLoaded.load() || ! isNonRealtime())
+    {
+        loadModel (currentModel.load());
+    }
 
     if (isNonRealtime())
     {
@@ -107,12 +119,10 @@ void DDSPAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     else
     {
         DBG ("PrepareToPlay realtime");
-        loadModel (currentModel.load());
-    }
-
-    if (! singleThreaded)
-    {
-        ddspPipeline.startTimer (kModelInferenceTimerCallbackInterval_ms);
+        if (! singleThreaded)
+        {
+            ddspPipeline.startTimer (kModelInferenceTimerCallbackInterval_ms);
+        }
     }
 }
 
@@ -176,9 +186,10 @@ void DDSPAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     // Synchronous model inference block.
     if (singleThreaded || isNonRealtime())
     {
-        // We have to stop the timer here and not in PrepareToPlay so it will block the
-        // Audio thread until it is done with the last timer callback.
-        ddspPipeline.stopTimer();
+        if (ddspPipeline.isTimerRunning())
+        {
+            ddspPipeline.stopTimer();
+        }
         ddspPipeline.render();
     }
 
