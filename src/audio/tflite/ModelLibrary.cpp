@@ -22,7 +22,6 @@ limitations under the License.
 #include "tensorflow/lite/model.h"
 #include "tensorflow/lite/optional_debug_tools.h"
 
-#include <array>
 #include <set>
 
 namespace ddsp
@@ -129,24 +128,13 @@ void ModelLibrary::loadBundledModels()
     }
 
     // Preserve canonical ordering so Flute remains index 0 for existing DAW sessions.
-    static constexpr std::array<const char*, 11> kCanonicalOrder = {
-        "Flute",
-        "Violin",
-        "Trumpet",
-        "Saxophone",
-        "Bassoon",
-        "Clarinet",
-        "Melodica",
-        "Sitar",
-        "Trombone",
-        "Tuba",
-        "Vowels",
-    };
+    const auto canonicalNames = juce::StringArray::fromTokens (
+        "Flute Violin Trumpet Saxophone Bassoon Clarinet Melodica Sitar Trombone Tuba Vowels", " ", "");
 
     std::set<juce::String> loadedFilenames;
-    for (const char* name : kCanonicalOrder)
+    for (const auto& name : canonicalNames)
     {
-        const auto file = pathToBundledModels.getChildFile (juce::String (name) + ".tflite");
+        const auto file = pathToBundledModels.getChildFile (name + ".tflite");
         if (file.existsAsFile() && loadModelFile (file, false))
             loadedFilenames.insert (file.getFileName().toLowerCase());
     }
