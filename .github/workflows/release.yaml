@@ -204,6 +204,8 @@ jobs:
     name: Assemble, Sign & Notarize macOS Universal
     needs: build
     runs-on: macos-latest
+    outputs:
+      signed: ${{ steps.signing.outputs.enabled }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -328,6 +330,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MACOS_SIGNED: ${{ needs.macos_universal.outputs.signed }}
         run: |
           TAG="${{ steps.release.outputs.tag }}"
           DRAFT_FLAG=""
@@ -335,6 +338,11 @@ jobs:
             DRAFT_FLAG="--draft"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
+            EXISTING_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets | length')
+            if [[ "$EXISTING_ASSETS" -gt 0 && "$MACOS_SIGNED" != "true" ]]; then
+              echo "::notice::Release $TAG already has $EXISTING_ASSETS published assets and signing secrets are not configured; skipping overwrite."
+              exit 0
+            fi
             gh release upload "$TAG" release-files/* --clobber
           else
             gh release create "$TAG" release-files/* \
