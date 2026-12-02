@@ -14,14 +14,16 @@
 
 set(DDSP_PROJECT_NAME DDSP)
 # This is the version number displayed on the plugin UI.
-set(DDSP_PROJECT_VERSION 1.2.0)
+set(DDSP_PROJECT_VERSION 1.3.0)
 set(DDSP_PROJECT_DESC "DDSP audio effect and synthesis plugins")
 set(DDSP_COMPANY_NAME "Magenta")
 set(DDSP_PLUGIN_MANU_CODE Mage)
 if(APPLE)
     set(DDSP_PLUGIN_FORMATS AU VST3 Standalone)
-else()
+elseif(WIN32)
     set(DDSP_PLUGIN_FORMATS VST3 Standalone)
+else()
+    set(DDSP_PLUGIN_FORMATS VST3 LV2 Standalone)
 endif()
 set(DDSP_CXX_STD cxx_std_20)
 option(DDSP_COPY_PLUGIN "Copy built plugins into system plugin directories after build" OFF)

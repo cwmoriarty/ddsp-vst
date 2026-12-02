@@ -85,6 +85,7 @@ juce_add_plugin(${DDSP_EFFECT_TARGET}
     COPY_PLUGIN_AFTER_BUILD ${DDSP_COPY_PLUGIN}
     PLUGIN_MANUFACTURER_CODE ${DDSP_PLUGIN_MANU_CODE}
     PLUGIN_CODE Ranj
+    LV2URI "https://github.com/cwmoriarty/ddsp-vst/effect"
     FORMATS ${DDSP_PLUGIN_FORMATS}
 )
 
@@ -122,6 +123,7 @@ juce_add_plugin(${DDSP_SYNTH_TARGET}
     COPY_PLUGIN_AFTER_BUILD ${DDSP_COPY_PLUGIN}
     PLUGIN_MANUFACTURER_CODE ${DDSP_PLUGIN_MANU_CODE}
     PLUGIN_CODE Ranb
+    LV2URI "https://github.com/cwmoriarty/ddsp-vst/synth"
     FORMATS ${DDSP_PLUGIN_FORMATS}
 )
 
