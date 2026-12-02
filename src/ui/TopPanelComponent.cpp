@@ -19,33 +19,40 @@ limitations under the License.
 
 using namespace ddsp;
 
+static void styleActionButton (juce::TextButton& button, DDSPLookAndFeel& laf)
+{
+    button.setLookAndFeel (&laf);
+    button.setColour (juce::TextButton::ColourIds::buttonColourId, juce::Colour (DDSPColourPalette::kMagenta));
+    button.setColour (juce::TextButton::ColourIds::buttonOnColourId, juce::Colour (DDSPColourPalette::kMagenta));
+    button.setColour (juce::TextButton::ColourIds::textColourOnId, juce::Colour (DDSPColourPalette::kGrey));
+    button.setColour (juce::TextButton::ColourIds::textColourOffId, juce::Colour (DDSPColourPalette::kGrey));
+    button.setColour (juce::ComboBox::ColourIds::outlineColourId, juce::Colour (DDSPColourPalette::kMagenta));
+}
+
+static void styleComboBox (juce::ComboBox& box, DDSPLookAndFeel& laf)
+{
+    box.setEditableText (false);
+    box.setJustificationType (juce::Justification::centredLeft);
+    box.setTextWhenNothingSelected (juce::String());
+    box.setTextWhenNoChoicesAvailable (TRANS ("(no choices)"));
+    box.setLookAndFeel (&laf);
+    box.setColour (juce::ComboBox::backgroundColourId, juce::Colours::white);
+    box.setColour (juce::ComboBox::outlineColourId, juce::Colour (DDSPColourPalette::kDarkGrey));
+    box.setColour (juce::ComboBox::textColourId, juce::Colour (DDSPColourPalette::kLabelTextColour));
+    box.setColour (juce::ComboBox::arrowColourId, juce::Colour (DDSPColourPalette::kMagenta));
+}
+
 TopPanelComponent::TopPanelComponent (DDSPAudioProcessor& p) : audioProcessor (p)
 {
-    modelList.reset (new juce::ComboBox ("new combo box"));
+    modelList = std::make_unique<juce::ComboBox> ("modelComboBox");
     addAndMakeVisible (modelList.get());
-    modelList->setEditableText (false);
-    modelList->setJustificationType (juce::Justification::centredLeft);
-    modelList->setTextWhenNothingSelected (juce::String());
-    modelList->setTextWhenNoChoicesAvailable (TRANS ("(no choices)"));
+    styleComboBox (*modelList, lookAndFeel);
     modelList->onChange = [this] { changeDDSPModel(); };
 
-    modelList->setLookAndFeel (&lookAndFeel);
-    modelList->setColour (juce::ComboBox::backgroundColourId, juce::Colours::white);
-    modelList->setColour (juce::ComboBox::outlineColourId, juce::Colour (DDSPColourPalette::kDarkGrey));
-    modelList->setColour (juce::ComboBox::textColourId, juce::Colour (DDSPColourPalette::kLabelTextColour));
-    modelList->setColour (juce::ComboBox::arrowColourId, juce::Colour (DDSPColourPalette::kMagenta));
-
-    fillComboBox();
-    const auto numModels = audioProcessor.getModelLibrary().getModelList().size();
-    if (numModels > 0)
-    {
-        const int idx = juce::jlimit (0, static_cast<int> (numModels) - 1, audioProcessor.getCurrentModel());
-        modelList->setSelectedId (idx + 1, juce::dontSendNotification);
-    }
-    else
-    {
-        modelList->setTextWhenNothingSelected (TRANS ("No models found (open folder)"));
-    }
+    presetList = std::make_unique<juce::ComboBox> ("presetComboBox");
+    addAndMakeVisible (presetList.get());
+    styleComboBox (*presetList, lookAndFeel);
+    presetList->onChange = [this] { changePreset(); };
 
     lookAndFeel.setColour (juce::PopupMenu::backgroundColourId, juce::Colours::white);
     lookAndFeel.setColour (juce::PopupMenu::highlightedBackgroundColourId,
@@ -57,7 +64,7 @@ TopPanelComponent::TopPanelComponent (DDSPAudioProcessor& p) : audioProcessor (p
     addAndMakeVisible (ddspLogo.get());
 
     const auto versionString = "Version " + juce::String (ProjectInfo::versionString);
-    versionLabel.reset (new juce::Label ("new label", TRANS (versionString)));
+    versionLabel = std::make_unique<juce::Label> ("versionLabel", TRANS (versionString));
     addAndMakeVisible (versionLabel.get());
     versionLabel->setFont (juce::Font (kFont, 10.00f, juce::Font::plain).withExtraKerningFactor (kKerningFactor));
     versionLabel->setJustificationType (juce::Justification::right);
@@ -65,35 +72,57 @@ TopPanelComponent::TopPanelComponent (DDSPAudioProcessor& p) : audioProcessor (p
     versionLabel->setColour (juce::Label::textColourId,
                              juce::Colour (DDSPColourPalette::kGrey).withMultipliedAlpha (0.5f));
 
-    customModelsButton.reset (new juce::TextButton (""));
+    customModelsButton = std::make_unique<juce::TextButton> ("");
     addAndMakeVisible (customModelsButton.get());
     customModelsButton->setLookAndFeel (&openFolderButtonLookAndFeel);
     customModelsButton->onClick = [this] { openFileBrowser(); };
     customModelsButton->setColour (juce::TextButton::ColourIds::buttonColourId,
                                    juce::Colour (DDSPColourPalette::kMagenta));
 
-    refreshButton.reset (new juce::TextButton (""));
+    refreshButton = std::make_unique<juce::TextButton> ("");
     addAndMakeVisible (refreshButton.get());
     refreshButton->setLookAndFeel (&refreshButtonLookAndFeel);
     refreshButton->onClick = [this] { refreshModels(); };
     refreshButton->setColour (juce::TextButton::ColourIds::buttonColourId, juce::Colour (DDSPColourPalette::kMagenta));
 
-    urlButton.reset (new juce::TextButton ("Train New Model"));
+    urlButton = std::make_unique<juce::TextButton> ("Train New Model");
     addAndMakeVisible (urlButton.get());
-    urlButton->setLookAndFeel (&lookAndFeel);
-    urlButton->setColour (juce::TextButton::ColourIds::buttonColourId, juce::Colour (DDSPColourPalette::kMagenta));
-    urlButton->setColour (juce::TextButton::ColourIds::buttonOnColourId, juce::Colour (DDSPColourPalette::kMagenta));
-    urlButton->setColour (juce::TextButton::ColourIds::textColourOnId, juce::Colour (DDSPColourPalette::kGrey));
-    urlButton->setColour (juce::TextButton::ColourIds::textColourOffId, juce::Colour (DDSPColourPalette::kGrey));
-    urlButton->setColour (juce::ComboBox::ColourIds::outlineColourId, juce::Colour (DDSPColourPalette::kMagenta));
-
+    styleActionButton (*urlButton, lookAndFeel);
     urlButton->onClick = []
     {
         juce::URL modelTrainingUrl (kModelTrainingColabUrl.data());
         modelTrainingUrl.launchInDefaultBrowser();
     };
 
-    infoButton.reset (new juce::TextButton (""));
+    prevPresetButton = std::make_unique<juce::TextButton> ("<");
+    addAndMakeVisible (prevPresetButton.get());
+    styleActionButton (*prevPresetButton, lookAndFeel);
+    prevPresetButton->onClick = [this]
+    {
+        if (audioProcessor.getPresetManager().loadPreviousPreset())
+            syncFromProcessor();
+    };
+
+    nextPresetButton = std::make_unique<juce::TextButton> (">");
+    addAndMakeVisible (nextPresetButton.get());
+    styleActionButton (*nextPresetButton, lookAndFeel);
+    nextPresetButton->onClick = [this]
+    {
+        if (audioProcessor.getPresetManager().loadNextPreset())
+            syncFromProcessor();
+    };
+
+    savePresetButton = std::make_unique<juce::TextButton> ("Save");
+    addAndMakeVisible (savePresetButton.get());
+    styleActionButton (*savePresetButton, lookAndFeel);
+    savePresetButton->onClick = [this] { showSavePresetDialog(); };
+
+    deletePresetButton = std::make_unique<juce::TextButton> ("Delete");
+    addAndMakeVisible (deletePresetButton.get());
+    styleActionButton (*deletePresetButton, lookAndFeel);
+    deletePresetButton->onClick = [this] { deleteCurrentPreset(); };
+
+    infoButton = std::make_unique<juce::TextButton> ("");
     addAndMakeVisible (infoButton.get());
     infoButton->setLookAndFeel (&infoButtonLookAndFeel);
     infoButton->setColour (juce::TextButton::ColourIds::buttonColourId,
@@ -103,23 +132,35 @@ TopPanelComponent::TopPanelComponent (DDSPAudioProcessor& p) : audioProcessor (p
         juce::URL infoUrl (kInfoUrl.data());
         infoUrl.launchInDefaultBrowser();
     };
+
+    fillComboBox();
+    fillPresetComboBox();
+    syncFromProcessor();
+    audioProcessor.addChangeListener (this);
 }
 
 TopPanelComponent::~TopPanelComponent()
 {
+    audioProcessor.removeChangeListener (this);
     modelList = nullptr;
+    presetList = nullptr;
     ddspLogo = nullptr;
     customModelsButton = nullptr;
     refreshButton = nullptr;
     infoButton = nullptr;
     urlButton = nullptr;
+    prevPresetButton = nullptr;
+    nextPresetButton = nullptr;
+    savePresetButton = nullptr;
+    deletePresetButton = nullptr;
 }
 
 void TopPanelComponent::paint (juce::Graphics& g)
 {
     juce::Rectangle<int> localArea (getLocalBounds());
-    auto topArea = localArea.reduced (kPadding, kPadding / 2).removeFromTop (100 - kPadding / 2);
-    auto bottomArea = localArea.reduced (kPadding, kPadding / 2).removeFromBottom (65 - kPadding / 2);
+    auto cardArea = localArea.reduced (kPadding, kPadding / 2);
+    auto topArea = cardArea.removeFromTop (88);
+    auto bottomArea = cardArea;
 
     juce::DropShadow dsTop (juce::Colours::black.withMultipliedAlpha (0.4f), 4, juce::Point<int> (0, 0));
 
@@ -172,47 +213,81 @@ void TopPanelComponent::resized()
 {
     const int height = 24;
     const int modelListWidth = 230;
-    const int customModelsButtonWidth = height;
-    const int refreshButtonWidth = height;
-    const int infoButtonWidth = height;
+    const int presetListWidth = 200;
+    const int iconWidth = height;
     const int urlButtonWidth = 120;
+    const int presetActionWidth = 56;
     const float logoPadding = 22.0f;
-    const float margin = 8.0f;
+    const float margin = 6.0f;
 
     juce::Rectangle<int> localArea (getLocalBounds());
-    auto topArea = localArea.reduced (kPadding, kPadding / 2).removeFromTop (100 - kPadding / 2);
-    auto bottomArea = localArea.reduced (kPadding, kPadding / 2).removeFromBottom (65 - kPadding / 2);
+    auto cardArea = localArea.reduced (kPadding, kPadding / 2);
+    auto topArea = cardArea.removeFromTop (88);
+    auto bottomArea = cardArea;
+    auto modelRowArea = bottomArea.removeFromTop (bottomArea.getHeight() / 2);
+    auto presetRowArea = bottomArea;
 
-    juce::FlexBox fbBottom;
-    fbBottom.flexWrap = juce::FlexBox::Wrap::noWrap;
-    fbBottom.flexDirection = juce::FlexBox::Direction::row;
-    fbBottom.justifyContent = juce::FlexBox::JustifyContent::center;
+    juce::FlexBox fbModelRow;
+    fbModelRow.flexWrap = juce::FlexBox::Wrap::noWrap;
+    fbModelRow.flexDirection = juce::FlexBox::Direction::row;
+    fbModelRow.justifyContent = juce::FlexBox::JustifyContent::center;
 
-    fbBottom.items.add (juce::FlexItem (*modelList)
-                            .withWidth (modelListWidth)
-                            .withHeight (height)
-                            .withMargin (margin)
-                            .withAlignSelf (juce::FlexItem::AlignSelf::center));
-    fbBottom.items.add (juce::FlexItem (*customModelsButton)
-                            .withWidth (customModelsButtonWidth)
-                            .withMargin (margin)
-                            .withHeight (height)
-                            .withAlignSelf (juce::FlexItem::AlignSelf::center));
-    fbBottom.items.add (juce::FlexItem (*refreshButton)
-                            .withWidth (refreshButtonWidth)
-                            .withMargin (margin)
-                            .withHeight (height)
-                            .withAlignSelf (juce::FlexItem::AlignSelf::center));
-    fbBottom.items.add (juce::FlexItem (*urlButton)
-                            .withWidth (urlButtonWidth)
-                            .withMargin (margin)
-                            .withHeight (height)
-                            .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbModelRow.items.add (juce::FlexItem (*modelList)
+                              .withWidth (modelListWidth)
+                              .withHeight (height)
+                              .withMargin (margin)
+                              .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbModelRow.items.add (juce::FlexItem (*customModelsButton)
+                              .withWidth (iconWidth)
+                              .withMargin (margin)
+                              .withHeight (height)
+                              .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbModelRow.items.add (juce::FlexItem (*refreshButton)
+                              .withWidth (iconWidth)
+                              .withMargin (margin)
+                              .withHeight (height)
+                              .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbModelRow.items.add (juce::FlexItem (*urlButton)
+                              .withWidth (urlButtonWidth)
+                              .withMargin (margin)
+                              .withHeight (height)
+                              .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbModelRow.performLayout (modelRowArea);
 
-    fbBottom.performLayout (bottomArea);
+    juce::FlexBox fbPresetRow;
+    fbPresetRow.flexWrap = juce::FlexBox::Wrap::noWrap;
+    fbPresetRow.flexDirection = juce::FlexBox::Direction::row;
+    fbPresetRow.justifyContent = juce::FlexBox::JustifyContent::center;
+
+    fbPresetRow.items.add (juce::FlexItem (*prevPresetButton)
+                               .withWidth (iconWidth)
+                               .withHeight (height)
+                               .withMargin (margin)
+                               .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbPresetRow.items.add (juce::FlexItem (*presetList)
+                               .withWidth (presetListWidth)
+                               .withHeight (height)
+                               .withMargin (margin)
+                               .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbPresetRow.items.add (juce::FlexItem (*nextPresetButton)
+                               .withWidth (iconWidth)
+                               .withHeight (height)
+                               .withMargin (margin)
+                               .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbPresetRow.items.add (juce::FlexItem (*savePresetButton)
+                               .withWidth (presetActionWidth)
+                               .withHeight (height)
+                               .withMargin (margin)
+                               .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbPresetRow.items.add (juce::FlexItem (*deletePresetButton)
+                               .withWidth (presetActionWidth)
+                               .withHeight (height)
+                               .withMargin (margin)
+                               .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbPresetRow.performLayout (presetRowArea);
 
     auto logoArea = topArea;
-    logoArea.removeFromLeft (logoPadding);
+    logoArea.removeFromLeft (static_cast<int> (logoPadding));
     ddspLogo->setTransformToFit (logoArea.removeFromLeft (150).toFloat().reduced (kPadding),
                                  juce::RectanglePlacement::centred);
 
@@ -222,7 +297,7 @@ void TopPanelComponent::resized()
     fbTop.justifyContent = juce::FlexBox::JustifyContent::spaceBetween;
 
     fbTop.items.add (juce::FlexItem (*infoButton)
-                         .withWidth (infoButtonWidth)
+                         .withWidth (iconWidth)
                          .withMargin (margin)
                          .withHeight (height)
                          .withAlignSelf (juce::FlexItem::AlignSelf::flexEnd));
@@ -231,8 +306,41 @@ void TopPanelComponent::resized()
                          .withHeight (height)
                          .withMargin (juce::FlexItem::Margin (4, 8, 0, 0))
                          .withAlignSelf (juce::FlexItem::AlignSelf::flexEnd));
-
     fbTop.performLayout (topArea);
+}
+
+void TopPanelComponent::changeListenerCallback (juce::ChangeBroadcaster* source)
+{
+    juce::ignoreUnused (source);
+    syncFromProcessor();
+}
+
+void TopPanelComponent::syncFromProcessor()
+{
+    const auto numModels = audioProcessor.getModelLibrary().getModelList().size();
+    if (numModels > 0)
+    {
+        const int idx = juce::jlimit (0, static_cast<int> (numModels) - 1, audioProcessor.getCurrentModel());
+        modelList->setSelectedId (idx + 1, juce::dontSendNotification);
+    }
+    else
+    {
+        modelList->setTextWhenNothingSelected (TRANS ("No models found (open folder)"));
+    }
+
+    auto& pm = audioProcessor.getPresetManager();
+    const auto& presets = pm.getPresets();
+    if (static_cast<int> (presets.size()) != presetList->getNumItems())
+        fillPresetComboBox();
+
+    if (! presets.empty())
+    {
+        const int presetIdx = juce::jlimit (0, static_cast<int> (presets.size()) - 1, pm.getCurrentPresetIndex());
+        presetList->setSelectedId (presetIdx + 1, juce::dontSendNotification);
+    }
+
+    deletePresetButton->setEnabled (pm.isCurrentPresetUser());
+    sendChangeMessage();
 }
 
 void TopPanelComponent::changeDDSPModel()
@@ -242,6 +350,58 @@ void TopPanelComponent::changeDDSPModel()
     {
         audioProcessor.loadModel (selectedIdx);
         sendChangeMessage();
+    }
+}
+
+void TopPanelComponent::changePreset()
+{
+    const int selectedIdx = presetList->getSelectedId() - 1;
+    if (selectedIdx >= 0 && audioProcessor.getPresetManager().loadPreset (selectedIdx))
+    {
+        syncFromProcessor();
+    }
+}
+
+void TopPanelComponent::showSavePresetDialog()
+{
+    auto* dialog = new juce::AlertWindow (
+        "Save Preset", "Enter a name for this preset:", juce::MessageBoxIconType::NoIcon);
+    auto& pm = audioProcessor.getPresetManager();
+    const auto defaultName = pm.isCurrentPresetUser() ? pm.getCurrentPresetName() : juce::String ("Custom Preset");
+    dialog->addTextEditor ("presetName", defaultName, "Preset name:");
+    dialog->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    dialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<TopPanelComponent> safeThis (this);
+    dialog->enterModalState (
+        true,
+        juce::ModalCallbackFunction::create (
+            [safeThis, dialog] (int result)
+            {
+                if (result == 1 && safeThis != nullptr)
+                {
+                    const auto presetName = dialog->getTextEditorContents ("presetName").trim();
+                    auto& presetMgr = safeThis->audioProcessor.getPresetManager();
+                    if (presetName.isNotEmpty() && presetMgr.saveUserPreset (presetName))
+                    {
+                        safeThis->fillPresetComboBox();
+                        safeThis->syncFromProcessor();
+                    }
+                }
+            }),
+        true);
+}
+
+void TopPanelComponent::deleteCurrentPreset()
+{
+    auto& pm = audioProcessor.getPresetManager();
+    if (! pm.isCurrentPresetUser())
+        return;
+
+    if (pm.deleteUserPreset (pm.getCurrentPresetIndex()))
+    {
+        fillPresetComboBox();
+        syncFromProcessor();
     }
 }
 
@@ -279,5 +439,16 @@ void TopPanelComponent::fillComboBox()
     for (auto& model : audioProcessor.getModelLibrary().getModelList())
     {
         modelList->addItem (model.name, comboBoxId++);
+    }
+}
+
+void TopPanelComponent::fillPresetComboBox()
+{
+    presetList->clear (juce::dontSendNotification);
+    int comboBoxId = 1;
+    for (const auto& preset : audioProcessor.getPresetManager().getPresets())
+    {
+        const auto label = preset.isFactory ? preset.name : ("[User] " + preset.name);
+        presetList->addItem (label, comboBoxId++);
     }
 }

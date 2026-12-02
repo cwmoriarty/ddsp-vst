@@ -60,6 +60,8 @@ set(DDSP_SOURCES
     # util
     src/util/Constants.h
     src/util/InputUtils.h
+    src/util/PresetManager.h
+    src/util/PresetManager.cpp
 )
 
 set(DDSP_ASSETS

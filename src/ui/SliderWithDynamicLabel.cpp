@@ -60,10 +60,11 @@ void SliderWithDynamicLabel::paint (juce::Graphics& g) {}
 
 void SliderWithDynamicLabel::resized()
 {
-    const auto margin = 48.0f;
+    const auto margin = 46.0f;
     auto localArea = getLocalBounds();
-    localArea.removeFromTop (8.0f);
-    slider->setBounds (localArea.removeFromTop (getWidth() - margin));
+    localArea.removeFromTop (6);
+    const int knobHeight = juce::jmax (52, juce::roundToInt (static_cast<float> (getWidth()) - margin));
+    slider->setBounds (localArea.removeFromTop (knobHeight));
     label->setBounds (localArea);
 }
 
@@ -71,17 +72,32 @@ void SliderWithDynamicLabel::sliderValueChanged (juce::Slider* slider) { updateL
 
 void SliderWithDynamicLabel::updateLabel()
 {
-    juce::String labelText;
+    juce::String valueText;
     float value = static_cast<float> (slider->getValue());
     if (std::abs (value) < 0.005f)
     {
         value = 0.0f;
     }
 
-    if (info.isIntParam)
-        labelText = juce::String (static_cast<int> (value)) + " " + info.unit + "\n" + info.paramName;
+    if (info.isToggleParam)
+    {
+        valueText = (value >= 0.5f) ? "On" : "Off";
+    }
     else
-        labelText = juce::String (value, info.numDecimalPlaces) + " " + info.unit + "\n" + info.paramName;
+    {
+        if (info.isIntParam)
+            valueText = juce::String (juce::roundToInt (value));
+        else
+            valueText = juce::String (value, info.numDecimalPlaces);
 
-    label->setText (labelText, juce::dontSendNotification);
+        if (info.unit.isNotEmpty())
+        {
+            if (info.unit == "%")
+                valueText += "%";
+            else
+                valueText += " " + info.unit;
+        }
+    }
+
+    label->setText (valueText + "\n" + info.paramName, juce::dontSendNotification);
 }

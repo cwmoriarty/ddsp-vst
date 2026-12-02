@@ -497,3 +497,78 @@ TEST (DelegateBenchmarkTest, CompareCpuAndXnnpackDelegatesAndSharedWeightsCache)
     EXPECT_FLOAT_EQ (outC.amplitude, outD.amplitude);
     EXPECT_GT (outC.amplitude, 0.0f);
 }
+
+TEST (PresetManagerTest, FactoryAndUserPresetsRoundTripAndOrderedTabs)
+{
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    // Dry / Wet must appear on the primary Controls tab on DDSP Effect.
+    const auto groups = getSliderParamsInfo();
+    ASSERT_FALSE (groups.empty());
+    EXPECT_EQ (groups.front().first, juce::String ("Controls"));
+    bool foundDryWetInControls = false;
+    for (const auto& info : groups.front().second)
+    {
+        if (info.paramID == "DryWet")
+            foundDryWetInControls = true;
+    }
+    EXPECT_TRUE (foundDryWetInControls);
+
+    juce::File tempDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("ddsp_preset_test_", "", false);
+    ASSERT_TRUE (tempDir.createDirectory().wasOk());
+    struct DirCleanup
+    {
+        juce::File dir;
+        ~DirCleanup() { dir.deleteRecursively(); }
+    } cleanup { tempDir };
+
+    DDSPAudioProcessor processor (/*singleThreaded=*/true);
+    processor.prepareToPlay (48000.0, 512);
+    auto& pm = processor.getPresetManager();
+    pm.setUserPresetDirectory (tempDir);
+
+    const int factoryCount = static_cast<int> (pm.getPresets().size());
+    ASSERT_GE (factoryCount, 5);
+    EXPECT_EQ (processor.getNumPrograms(), factoryCount);
+
+    // Load factory preset "Parallel Violin (50%)" via DAW program API.
+    processor.setCurrentProgram (1);
+    EXPECT_EQ (processor.getProgramName (1), juce::String ("Parallel Violin (50%)"));
+    EXPECT_NEAR (processor.getValueTree().getRawParameterValue ("DryWet")->load(), 50.0f, 1e-3f);
+    EXPECT_EQ (processor.getModelLibrary().getModelList()[static_cast<size_t> (processor.getCurrentModel())].name,
+               juce::String ("Violin"));
+
+    // Factory presets cannot be deleted.
+    EXPECT_FALSE (pm.deleteUserPreset (1));
+
+    // Modify parameters, save a user preset, switch away, reload, and verify exact restoration.
+    auto* dryWetParam = processor.getValueTree().getParameter ("DryWet");
+    ASSERT_NE (dryWetParam, nullptr);
+    dryWetParam->setValueNotifyingHost (dryWetParam->convertTo0to1 (33.0f));
+    processor.loadModel (0); // Flute
+
+    ASSERT_TRUE (pm.saveUserPreset ("My Custom Blend"));
+    EXPECT_EQ (static_cast<int> (pm.getPresets().size()), factoryCount + 1);
+    EXPECT_TRUE (pm.isCurrentPresetUser());
+    const int userIdx = pm.getCurrentPresetIndex();
+
+    // Switch to another preset, then back to user preset.
+    ASSERT_TRUE (pm.loadPreset (1));
+    EXPECT_NEAR (processor.getValueTree().getRawParameterValue ("DryWet")->load(), 50.0f, 1e-3f);
+
+    ASSERT_TRUE (pm.loadPreset (userIdx));
+    EXPECT_NEAR (processor.getValueTree().getRawParameterValue ("DryWet")->load(), 33.0f, 1e-3f);
+    EXPECT_EQ (processor.getCurrentModel(), 0);
+
+    // Delete user preset cleanly.
+    ASSERT_TRUE (pm.deleteUserPreset (userIdx));
+    EXPECT_EQ (static_cast<int> (pm.getPresets().size()), factoryCount);
+
+    // Open and resize editor with Preset bar and responsive 5-knob Controls panel.
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    ASSERT_NE (editor, nullptr);
+    editor->setSize (656, 704);
+    editor->setSize (900, 740);
+    processor.releaseResources();
+}

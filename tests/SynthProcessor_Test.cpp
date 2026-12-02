@@ -298,3 +298,31 @@ TEST (SynthPolyphonyTest, EndToEndPolyphonicChordProducesFiniteAudio)
     EXPECT_LE (peakOutput, 0.99f);
     processor.releaseResources();
 }
+
+TEST (SynthPresetAndUiTest, VoiceTabAndMpeFactoryPreset)
+{
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    const auto groups = getSliderParamsInfo();
+    ASSERT_EQ (groups.size(), 4u);
+    EXPECT_EQ (groups[0].first, juce::String ("Controls"));
+    EXPECT_EQ (groups[1].first, juce::String ("Voice"));
+    EXPECT_EQ (groups[2].first, juce::String ("Envelope"));
+    EXPECT_EQ (groups[3].first, juce::String ("Effects"));
+
+    DDSPAudioProcessor processor (/*singleThreaded=*/true);
+    processor.prepareToPlay (48000.0, 512);
+
+    // Load factory preset "Expressive Sax MPE" (index 2).
+    processor.setCurrentProgram (2);
+    EXPECT_EQ (processor.getProgramName (2), juce::String ("Expressive Sax MPE"));
+    EXPECT_NEAR (processor.getValueTree().getRawParameterValue ("Voices")->load(), 6.0f, 1e-3f);
+    EXPECT_NEAR (processor.getValueTree().getRawParameterValue ("MPE")->load(), 1.0f, 1e-3f);
+    EXPECT_EQ (processor.getModelLibrary().getModelList()[static_cast<size_t> (processor.getCurrentModel())].name,
+               juce::String ("Saxophone"));
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    ASSERT_NE (editor, nullptr);
+    editor->setSize (656, 704);
+    processor.releaseResources();
+}

@@ -22,9 +22,9 @@ DDSPAudioProcessorEditor::DDSPAudioProcessorEditor (DDSPAudioProcessor& p)
 {
     addAndMakeVisible (contentComponent);
 
-    setSize (656, 672);
+    setSize (656, 704);
     setResizable (true, true);
-    setResizeLimits (656, 624, 1200, 800);
+    setResizeLimits (656, 656, 1200, 840);
 }
 
 DDSPAudioProcessorEditor::~DDSPAudioProcessorEditor() {}

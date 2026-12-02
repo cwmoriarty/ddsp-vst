@@ -19,11 +19,12 @@ limitations under the License.
 #include "JuceHeader.h"
 
 #include "audio/tflite/InferencePipeline.h"
+#include "util/PresetManager.h"
 
 //==============================================================================
 /**
 */
-class DDSPAudioProcessor : public juce::AudioProcessor
+class DDSPAudioProcessor : public juce::AudioProcessor, public juce::ChangeBroadcaster
 {
 public:
     //==============================================================================
@@ -74,6 +75,7 @@ public:
     const ddsp::PredictControlsModel::Metadata getPredictControlsModelMetadata() const;
     juce::AudioProcessorValueTreeState& getValueTree();
     ddsp::ModelLibrary& getModelLibrary();
+    ddsp::PresetManager& getPresetManager();
 
 private:
     bool singleThreaded = false;
@@ -85,6 +87,7 @@ private:
 
     ddsp::ModelLibrary modelLibrary;
     ddsp::InferencePipeline ddspPipeline;
+    ddsp::PresetManager presetManager;
     juce::Reverb reverb;
 
     // Delay-compensated dry buffer and smoothed post-processing parameters.
