@@ -93,6 +93,8 @@ void ModelLibrary::setPathToUserModels()
     pathToUserModels = documentsDir.getChildFile ("Magenta").getChildFile ("DDSP").getChildFile ("Models");
 }
 
+void ModelLibrary::setPathToUserModels (const juce::File& dir) { pathToUserModels = dir; }
+
 int ModelLibrary::getModelIdx (juce::String modelTimestamp)
 {
     // If the model exists, return its index, otherwise default to the first one.
@@ -123,14 +125,23 @@ void ModelLibrary::searchPathForModels()
     if (pathToUserModels.createDirectory() == juce::Result::ok())
     {
         auto modelArray = pathToUserModels.findChildFiles (juce::File::findFiles, true, "*.tflite");
-        models.reserve (modelArray.size());
+        models.reserve (models.size() + static_cast<size_t> (modelArray.size()));
 
         for (auto& m : modelArray)
         {
+            juce::MemoryBlock fileData;
+            if (! m.loadFileAsData (fileData) || fileData.isEmpty())
+            {
+                showAlertWindow (m.getFileNameWithoutExtension(), { "Could not read .tflite file.\n" });
+                continue;
+            }
+
+            const auto* dataPtr = static_cast<const char*> (fileData.getData());
+            const size_t dataSize = fileData.getSize();
             ModelInfo modelInfo (m.getFileNameWithoutExtension(),
-                                 loadModelTimestamp (m.loadFileAsString().toRawUTF8(), m.getSize()),
-                                 m.loadFileAsString().toRawUTF8(),
-                                 m.getSize());
+                                 loadModelTimestamp (dataPtr, dataSize),
+                                 dataPtr,
+                                 dataSize);
 
             if (validateModel (modelInfo))
                 models.emplace_back (modelInfo);
@@ -138,9 +149,7 @@ void ModelLibrary::searchPathForModels()
     }
     else
     {
-        juce::AlertWindow ("Error",
-                           "Could not create directory " + pathToUserModels.getFullPathName(),
-                           juce::AlertWindow::AlertIconType::WarningIcon);
+        DBG ("DDSP - Could not create directory " + pathToUserModels.getFullPathName());
     }
 }
 
@@ -152,16 +161,14 @@ juce::String ModelLibrary::loadModelTimestamp (const char* modelDataPtr, size_t 
 
     if (const juce::ZipFile::ZipEntry* e = zf.getEntry ("metadata.json", true))
     {
-        if (juce::InputStream* is = zf.createStreamForEntry (*e))
+        std::unique_ptr<juce::InputStream> is (zf.createStreamForEntry (*e));
+        if (is != nullptr)
         {
             juce::var json = juce::JSON::parse (is->readEntireStreamAsString());
 
             DBG (juce::JSON::toString (json));
 
-            auto exportTime = json["export_time"].toString().toUTF8();
-
-            delete is;
-            return exportTime;
+            return json["export_time"].toString();
         }
     }
     else
@@ -172,7 +179,7 @@ juce::String ModelLibrary::loadModelTimestamp (const char* modelDataPtr, size_t 
     return "";
 }
 
-bool ModelLibrary::validateModel (ModelInfo modelInfo)
+bool ModelLibrary::validateModel (const ModelInfo& modelInfo)
 {
     juce::StringArray errorMsg;
 
@@ -193,10 +200,20 @@ bool ModelLibrary::validateModel (ModelInfo modelInfo)
     // Continue setting up model.
     tflite::InterpreterBuilder initBuilder (*modelBuffer, resolver);
     initBuilder (&interpreter);
-    jassert (interpreter != nullptr);
+    if (interpreter == nullptr)
+    {
+        errorMsg.add ("Could not construct TensorFlow Lite interpreter.\n");
+        showAlertWindow (modelInfo.name, errorMsg);
+        return false;
+    }
 
     interpreter->SetNumThreads (1);
-    jassert (interpreter->AllocateTensors() == kTfLiteOk);
+    if (interpreter->AllocateTensors() != kTfLiteOk)
+    {
+        errorMsg.add ("Could not allocate model tensors.\n");
+        showAlertWindow (modelInfo.name, errorMsg);
+        return false;
+    }
 
     // Check if model has correct number of I/O tensors.
     if (interpreter->inputs().size() != kNumPredictControlsInputTensors)
@@ -348,6 +365,12 @@ void ModelLibrary::showAlertWindow (juce::String modelName, juce::StringArray me
     for (int i = 0; i < messages.size(); i++)
     {
         message.append (messages[i], messages[i].length());
+    }
+
+    if (! showAlerts)
+    {
+        DBG ("DDSP - Error loading model: " + modelName + " - " + message);
+        return;
     }
 
     juce::NativeMessageBox::showMessageBoxAsync (
