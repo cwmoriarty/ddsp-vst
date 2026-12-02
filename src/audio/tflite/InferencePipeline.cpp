@@ -110,6 +110,8 @@ void InferencePipeline::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                                               *tree.getRawParameterValue ("Decay"),
                                               *tree.getRawParameterValue ("Sustain"),
                                               *tree.getRawParameterValue ("Release"));
+        if (auto* glideParam = tree.getRawParameterValue ("Glide"))
+            midiInputProcessor.setGlideTime (glideParam->load());
     }
 
     inputRingBuffer.push (buffer);

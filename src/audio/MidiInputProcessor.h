@@ -22,6 +22,8 @@ limitations under the License.
 #include "audio/tflite/ModelTypes.h"
 #include "util/InputUtils.h"
 
+#include <array>
+
 namespace ddsp
 {
 
@@ -42,17 +44,39 @@ public:
     void setDecay (float decayTimeSeconds);
     void setSustain (float sustainLevel);
     void setRelease (float releaseTimeSeconds);
-
-    // TODO: Add MIDI feature snapping module.
-    // TODO: Add Vibrato/LFO for pitch/loudness.
+    void setGlideTime (float glideTimeSeconds);
 
 private:
-    // User-provided hop-size, intended to be overwritten after calling prepareToPlay().
+    struct HeldNote
+    {
+        int noteNumber = 0;
+        float velocity = 0.0f;
+    };
+
+    static constexpr size_t kMaxHeldNotes = 16;
+    static constexpr float kVibratoRate_Hz = 5.5f;
+    static constexpr float kVibratoMaxDepthSemitones = 0.5f;
+
+    // User-provided hop-size and sample rate, set in prepareToPlay().
     int userHopSize = 0;
+    double currentSampleRate = 48000.0;
+
+    // Fixed-size mono legato note stack (audio thread only, zero allocations).
+    std::array<HeldNote, kMaxHeldNotes> noteStack {};
+    size_t noteStackSize = 0;
 
     std::atomic<int> currentPitchBend = { static_cast<int> (ddsp::kPitchBendBase) };
     std::atomic<float> currentMidiNote = { ddsp::kMidiNoteA4 };
     std::atomic<float> currentMidiVelocity = { 0.0f };
+    std::atomic<float> glideTimeSeconds = { 0.0f };
+    std::atomic<float> modWheelDepth = { 0.0f };
+    std::atomic<float> expressionGain = { 1.0f };
+    std::atomic<float> breathGain = { 1.0f };
+    std::atomic<bool> snapGlideToTarget = { true };
+
+    float smoothedMidiNote = ddsp::kMidiNoteA4;
+    bool pitchInitialized = false;
+    float vibratoPhaseRad = 0.0f;
 
     juce::ADSR adsr;
     juce::ADSR::Parameters adsrParams;
