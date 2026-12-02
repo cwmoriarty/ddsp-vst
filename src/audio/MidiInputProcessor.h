@@ -34,7 +34,10 @@ public:
     ddsp::AudioFeatures getCurrentPredictControlsInput();
 
     // ADSR setters/getters. Modifies the amplitude envelope of each set midi note.
-    void setAdsrParameters (float attackTimeSeconds, float decayTimeSeconds, float sustainLevel, float releaseTimeSeconds);
+    void setAdsrParameters (float attackTimeSeconds,
+                            float decayTimeSeconds,
+                            float sustainLevel,
+                            float releaseTimeSeconds);
     void setAttack (float attackTimeSeconds);
     void setDecay (float decayTimeSeconds);
     void setSustain (float sustainLevel);
