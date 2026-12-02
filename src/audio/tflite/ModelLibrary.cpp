@@ -106,7 +106,12 @@ int ModelLibrary::getModelIdx (juce::String modelTimestamp)
     return 0;
 }
 
-juce::String ModelLibrary::getModelTimestamp (int modelIdx) { return models[modelIdx].timestamp; }
+juce::String ModelLibrary::getModelTimestamp (int modelIdx)
+{
+    if (modelIdx < 0 || static_cast<size_t> (modelIdx) >= models.size())
+        return "";
+    return models[static_cast<size_t> (modelIdx)].timestamp;
+}
 
 juce::File ModelLibrary::getPathToUserModels() { return pathToUserModels; }
 

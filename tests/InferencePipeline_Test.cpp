@@ -114,3 +114,34 @@ TEST (EditorStateTest, XYOffsetsPreservedAcrossEditorReopen)
     EXPECT_NEAR (processor.getPitchOffset(), 0.25f, 1e-4f);
     EXPECT_NEAR (processor.getLoudnessOffset(), -0.2f, 1e-4f);
 }
+
+TEST (StateSafetyTest, NullAndCorruptStateAndInvalidModelIndex)
+{
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    DDSPAudioProcessor processor (/*singleThreaded=*/true);
+    processor.prepareToPlay (48000.0, 512);
+
+    // Null, empty, and corrupt state blobs must be ignored without crashing.
+    EXPECT_NO_FATAL_FAILURE (processor.setStateInformation (nullptr, 0));
+    EXPECT_NO_FATAL_FAILURE (processor.setStateInformation (nullptr, 16));
+    const char garbage[] = "not-valid-xml-state";
+    EXPECT_NO_FATAL_FAILURE (processor.setStateInformation (garbage, static_cast<int> (sizeof (garbage))));
+
+    // Out-of-range model indices must be ignored safely.
+    const int before = processor.getCurrentModel();
+    processor.loadModel (-1);
+    processor.loadModel (9999);
+    EXPECT_EQ (processor.getCurrentModel(), before);
+
+    // Valid round-trip state save & restore.
+    processor.loadModel (1);
+    juce::MemoryBlock savedState;
+    processor.getStateInformation (savedState);
+    ASSERT_GT (savedState.getSize(), 0u);
+
+    processor.loadModel (0);
+    EXPECT_EQ (processor.getCurrentModel(), 0);
+    processor.setStateInformation (savedState.getData(), static_cast<int> (savedState.getSize()));
+    EXPECT_EQ (processor.getCurrentModel(), 1);
+}

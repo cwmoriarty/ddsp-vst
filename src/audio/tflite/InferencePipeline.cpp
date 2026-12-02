@@ -30,7 +30,7 @@ InferencePipeline::InferencePipeline (juce::AudioProcessorValueTreeState& t)
     featureExtractionModel = std::make_unique<FeatureExtractionModel>();
 }
 
-InferencePipeline::~InferencePipeline() {}
+InferencePipeline::~InferencePipeline() { stopTimer(); }
 
 void InferencePipeline::prepareToPlay (double sr, int samplesPerBlock)
 {
@@ -126,11 +126,16 @@ void InferencePipeline::getNextBlock (juce::AudioBuffer<float>& bufferToFill)
 
 void InferencePipeline::render()
 {
-    if (swappingModel)
+    if (swappingModel.load())
     {
-        currentPredictControlsModel = std::move (nextPredictControlsModel);
-        swappingModel = false;
+        const juce::SpinLock::ScopedLockType lock (modelSwapLock);
+        if (nextPredictControlsModel != nullptr)
+            currentPredictControlsModel = std::move (nextPredictControlsModel);
+        swappingModel.store (false);
     }
+
+    if (currentPredictControlsModel == nullptr)
+        return;
 
     while (inputRingBuffer.getNumReady() >= userFrameSize)
     {
@@ -195,8 +200,10 @@ void InferencePipeline::hiResTimerCallback() { render(); }
 
 void InferencePipeline::loadModel (const ModelInfo& mi)
 {
-    nextPredictControlsModel = std::make_unique<PredictControlsModel> (mi);
-    swappingModel = true;
+    auto newModel = std::make_unique<PredictControlsModel> (mi);
+    const juce::SpinLock::ScopedLockType lock (modelSwapLock);
+    nextPredictControlsModel = std::move (newModel);
+    swappingModel.store (true);
 }
 
 float InferencePipeline::getRMS() const { return currentRMS.load(); }
