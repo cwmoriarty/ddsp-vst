@@ -82,15 +82,20 @@ void DraggableRangeBox::mouseDoubleClick (const juce::MouseEvent& e)
     updateRangeBox();
 }
 
-void DraggableRangeBox::updateRangeBox()
+void DraggableRangeBox::updateRangeBoxBounds()
 {
     auto rangeBoxWithOffset = getModelRangeRect (owner.modelPitchOffset, owner.modelLoudnessOffset);
 
     setBounds (rangeBoxWithOffset.toNearestInt());
 
-    owner.modelRangeChanged();
-
     repaint();
+}
+
+void DraggableRangeBox::updateRangeBox()
+{
+    updateRangeBoxBounds();
+
+    owner.modelRangeChanged();
 }
 
 juce::Rectangle<float> DraggableRangeBox::getModelRangeRect (float pitchOffset, float loudnessOffset)
@@ -120,14 +125,14 @@ ModelRangeVisualizerComponent::ModelRangeVisualizerComponent (DDSPAudioProcessor
                          {
                              const juce::ScopedValueSetter<bool> svs (ignoreCallbacks, true);
                              modelPitchOffset = pitchOffset;
-                             rangeBox.updateRangeBox();
+                             rangeBox.updateRangeBoxBounds();
                          }),
       loudnessOffsetAttach (*processor.getValueTree().getParameter ("InputGain"),
                             [this] (float loudnessOffset)
                             {
                                 const juce::ScopedValueSetter<bool> svs (ignoreCallbacks, true);
                                 modelLoudnessOffset = loudnessOffset;
-                                rangeBox.updateRangeBox();
+                                rangeBox.updateRangeBoxBounds();
                             })
 {
     pitchHistoryBuffer.resize (kNumTrails, 0.0f);
@@ -243,7 +248,7 @@ void ModelRangeVisualizerComponent::paint (juce::Graphics& g)
     }
 }
 
-void ModelRangeVisualizerComponent::resized() { rangeBox.updateRangeBox(); }
+void ModelRangeVisualizerComponent::resized() { rangeBox.updateRangeBoxBounds(); }
 
 bool ModelRangeVisualizerComponent::hitTest (int x, int y)
 {
@@ -289,7 +294,7 @@ void ModelRangeVisualizerComponent::setModelMetadata (const ddsp::PredictControl
     modelLoudnessRangeMinNorm = ddsp::normalizedLoudness (metadata.minPower_dB);
     modelLoudnessRangeMaxNorm = ddsp::normalizedLoudness (metadata.maxPower_dB);
 
-    rangeBox.updateRangeBox();
+    rangeBox.updateRangeBoxBounds();
 }
 
 void ModelRangeVisualizerComponent::modelRangeChanged()

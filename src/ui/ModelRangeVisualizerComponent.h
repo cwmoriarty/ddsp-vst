@@ -32,6 +32,7 @@ public:
     void mouseDoubleClick (const juce::MouseEvent& e) override;
 
     void updateRangeBox();
+    void updateRangeBoxBounds();
     juce::Rectangle<float> getModelRangeRect (float pitchOffset, float loudnessOffset);
 
     std::atomic<bool> isBallInModelRange = { false };

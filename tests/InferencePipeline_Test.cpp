@@ -83,3 +83,34 @@ TEST (EndToEndTest, Render)
 
     transportSource.releaseResources();
 }
+
+TEST (EditorStateTest, XYOffsetsPreservedAcrossEditorReopen)
+{
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    DDSPAudioProcessor processor (/*singleThreaded=*/true);
+    auto* pitchParam = processor.getValueTree().getParameter ("InputPitch");
+    auto* gainParam = processor.getValueTree().getParameter ("InputGain");
+    ASSERT_NE (pitchParam, nullptr);
+    ASSERT_NE (gainParam, nullptr);
+
+    const float expectedPitchNorm = pitchParam->convertTo0to1 (0.25f);
+    const float expectedGainNorm = gainParam->convertTo0to1 (-0.2f);
+    pitchParam->setValueNotifyingHost (expectedPitchNorm);
+    gainParam->setValueNotifyingHost (expectedGainNorm);
+
+    // Open, resize, close, and reopen the editor; offsets must not reset.
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+        ASSERT_NE (editor, nullptr);
+        editor->setSize (800, 700);
+    }
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+        ASSERT_NE (editor, nullptr);
+        editor->setSize (656, 672);
+    }
+
+    EXPECT_NEAR (processor.getPitchOffset(), 0.25f, 1e-4f);
+    EXPECT_NEAR (processor.getLoudnessOffset(), -0.2f, 1e-4f);
+}
