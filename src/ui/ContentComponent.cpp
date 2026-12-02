@@ -110,7 +110,7 @@ void ContentComponent::paint (juce::Graphics& g)
 
 void ContentComponent::resized()
 {
-    constexpr int topPanelHeight = 165;
+    constexpr int topPanelHeight = 196;
     constexpr int bottomPanelHeight = 200;
 
     juce::Rectangle<int> localArea (getLocalBounds());

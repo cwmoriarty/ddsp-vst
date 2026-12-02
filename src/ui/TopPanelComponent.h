@@ -22,7 +22,7 @@ limitations under the License.
 #include "ui/DDSPLookAndFeel.h"
 #include "ui/ModelRangeVisualizerComponent.h"
 
-class TopPanelComponent : public juce::Component, public juce::ChangeBroadcaster
+class TopPanelComponent : public juce::Component, public juce::ChangeBroadcaster, public juce::ChangeListener
 {
 public:
     TopPanelComponent (DDSPAudioProcessor& p);
@@ -30,6 +30,7 @@ public:
 
     void paint (juce::Graphics& g) override;
     void resized() override;
+    void changeListenerCallback (juce::ChangeBroadcaster* source) override;
 
 private:
     DDSPAudioProcessor& audioProcessor;
@@ -42,15 +43,24 @@ private:
     void refreshModels();
     void fillComboBox();
     void changeDDSPModel();
+    void fillPresetComboBox();
+    void syncFromProcessor();
+    void changePreset();
+    void showSavePresetDialog();
+    void deleteCurrentPreset();
 
     std::unique_ptr<juce::ComboBox> modelList;
+    std::unique_ptr<juce::ComboBox> presetList;
     std::unique_ptr<juce::Drawable> ddspLogo;
-    std::unique_ptr<juce::Label> modelsLabel;
     std::unique_ptr<juce::Label> versionLabel;
     std::unique_ptr<juce::TextButton> customModelsButton;
     std::unique_ptr<juce::TextButton> refreshButton;
     std::unique_ptr<juce::TextButton> urlButton;
     std::unique_ptr<juce::TextButton> infoButton;
+    std::unique_ptr<juce::TextButton> prevPresetButton;
+    std::unique_ptr<juce::TextButton> nextPresetButton;
+    std::unique_ptr<juce::TextButton> savePresetButton;
+    std::unique_ptr<juce::TextButton> deletePresetButton;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TopPanelComponent)
 };

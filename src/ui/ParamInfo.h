@@ -18,6 +18,9 @@ limitations under the License.
 
 #include "JuceHeader.h"
 
+#include <utility>
+#include <vector>
+
 struct ParamInfo
 {
     juce::String paramID;
@@ -30,9 +33,12 @@ struct ParamInfo
     bool isIntParam;
     int numDecimalPlaces;
     juce::String unit;
+    bool isToggleParam = false;
 };
 
-std::map<juce::String, std::vector<ParamInfo>> getSliderParamsInfo();
+using ParamGroupList = std::vector<std::pair<juce::String, std::vector<ParamInfo>>>;
+
+ParamGroupList getSliderParamsInfo();
 
 // Creates and adds AudioProcessor params to the value tree state.
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

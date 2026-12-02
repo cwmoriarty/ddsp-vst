@@ -35,7 +35,12 @@ DDSPAudioProcessor::DDSPAudioProcessor (bool st)
 #endif
       singleThreaded (st),
       tree (*this, nullptr, "PARAMETERS", createParameterLayout()),
-      ddspPipeline (tree)
+      ddspPipeline (tree),
+      presetManager (
+          tree,
+          modelLibrary,
+          [this] (int modelIdx) { loadModel (modelIdx); },
+          [this] { return getCurrentModel(); })
 {
     ddspPipeline.reset();
 }
@@ -76,17 +81,30 @@ double DDSPAudioProcessor::getTailLengthSeconds() const { return 0.0; }
 
 int DDSPAudioProcessor::getNumPrograms()
 {
-    return 1; // NB: some hosts don't cope very well if you tell them there are 0 programs,
-    // so this should be at least 1, even if you're not really implementing programs.
+    const auto count = static_cast<int> (presetManager.getPresets().size());
+    return std::max (1, count);
 }
 
-int DDSPAudioProcessor::getCurrentProgram() { return 0; }
+int DDSPAudioProcessor::getCurrentProgram() { return std::max (0, presetManager.getCurrentPresetIndex()); }
 
-void DDSPAudioProcessor::setCurrentProgram (int index) {}
+void DDSPAudioProcessor::setCurrentProgram (int index)
+{
+    if (presetManager.loadPreset (index))
+        sendChangeMessage();
+}
 
-const juce::String DDSPAudioProcessor::getProgramName (int index) { return {}; }
+const juce::String DDSPAudioProcessor::getProgramName (int index)
+{
+    const auto& presets = presetManager.getPresets();
+    if (index >= 0 && static_cast<size_t> (index) < presets.size())
+        return presets[static_cast<size_t> (index)].name;
+    return {};
+}
 
-void DDSPAudioProcessor::changeProgramName (int index, const juce::String& newName) {}
+void DDSPAudioProcessor::changeProgramName (int index, const juce::String& newName)
+{
+    juce::ignoreUnused (index, newName);
+}
 
 //==============================================================================
 void DDSPAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -340,9 +358,11 @@ void DDSPAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
     parentXML.addChildElement (xml.release());
 
-    // Add model timestamp to XML.
+    // Add model timestamp and preset name to XML.
     juce::XmlElement* modelTimestamp = parentXML.createNewChildElement ("modelTimestamp");
     modelTimestamp->setAttribute ("timestamp", modelLibrary.getModelTimestamp (currentModel.load()));
+    juce::XmlElement* presetXml = parentXML.createNewChildElement ("presetState");
+    presetXml->setAttribute ("name", presetManager.getCurrentPresetName());
     DBG ("Parameter count: " + juce::String (parentXML.getNumChildElements()));
     DBG (parentXML.toString());
 
@@ -360,6 +380,7 @@ void DDSPAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     juce::XmlElement* paramsXML = xmlState->getChildByName (tree.state.getType());
     juce::XmlElement* modelTimestampXML = xmlState->getChildByName ("modelTimestamp");
+    juce::XmlElement* presetXML = xmlState->getChildByName ("presetState");
 
     DBG ("Parameter count: " + juce::String (xmlState->getNumChildElements()));
     DBG (xmlState->toString());
@@ -380,6 +401,11 @@ void DDSPAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
         const int modelIdx = modelLibrary.getModelIdx (currentModelTimestamp);
         loadModel (modelIdx);
     }
+
+    if (presetXML != nullptr)
+        presetManager.setCurrentPresetByName (presetXML->getStringAttribute ("name"));
+
+    sendChangeMessage();
 }
 
 //==============================================================================
@@ -394,10 +420,14 @@ void DDSPAudioProcessor::loadModel (int modelIdx)
     if (modelIdx < 0 || static_cast<size_t> (modelIdx) >= models.size())
         return;
 
+    if (modelLoaded.load() && currentModel.load() == modelIdx)
+        return;
+
     modelLoaded.store (false);
     ddspPipeline.loadModel (models[static_cast<size_t> (modelIdx)]);
     currentModel.store (modelIdx);
     modelLoaded.store (true);
+    sendChangeMessage();
 }
 
 // ----------------------------------------- GETTER METHODS ----------------------------------------
@@ -424,3 +454,5 @@ const PredictControlsModel::Metadata DDSPAudioProcessor::getPredictControlsModel
 juce::AudioProcessorValueTreeState& DDSPAudioProcessor::getValueTree() { return tree; }
 
 ModelLibrary& DDSPAudioProcessor::getModelLibrary() { return modelLibrary; }
+
+PresetManager& DDSPAudioProcessor::getPresetManager() { return presetManager; }

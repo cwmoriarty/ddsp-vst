@@ -204,6 +204,16 @@ int ModelLibrary::getModelIdx (juce::String modelTimestamp)
     return 0;
 }
 
+int ModelLibrary::getModelIdxByName (const juce::String& name) const
+{
+    for (size_t i = 0; i < models.size(); ++i)
+    {
+        if (models[i].name.equalsIgnoreCase (name))
+            return static_cast<int> (i);
+    }
+    return -1;
+}
+
 juce::String ModelLibrary::getModelTimestamp (int modelIdx)
 {
     if (modelIdx < 0 || static_cast<size_t> (modelIdx) >= models.size())

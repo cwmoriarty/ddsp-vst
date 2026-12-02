@@ -78,10 +78,14 @@ void BottomPanelComponent::resized()
     auto localArea = getLocalBounds();
     buttonGroup->setBounds (localArea.removeFromBottom (48));
 
-    const float sliderWidth = 128.0f;
+    const float availableWidth = static_cast<float> (juce::jmax (128, localArea.getWidth() - 24));
+    const float availableHeight = static_cast<float> (juce::jmax (96, localArea.getHeight() - 8));
 
     for (const auto& [groupName, sliders] : sliderGroups)
     {
+        const float count = static_cast<float> (std::max<size_t> (1, sliders.size()));
+        const float sliderSize = juce::jlimit (96.0f, 128.0f, std::min (availableWidth / count, availableHeight));
+
         juce::FlexBox knobBox;
         knobBox.flexWrap = juce::FlexBox::Wrap::noWrap;
         knobBox.flexDirection = juce::FlexBox::Direction::row;
@@ -90,8 +94,8 @@ void BottomPanelComponent::resized()
         for (const auto& slider : sliders)
         {
             knobBox.items.add (juce::FlexItem (*slider)
-                                   .withWidth (sliderWidth)
-                                   .withHeight (sliderWidth)
+                                   .withWidth (sliderSize)
+                                   .withHeight (sliderSize)
                                    .withAlignSelf (juce::FlexItem::AlignSelf::center));
         }
         knobBox.performLayout (localArea.toFloat());

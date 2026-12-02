@@ -40,6 +40,7 @@ public:
     ~ModelLibrary();
 
     int getModelIdx (juce::String modelName);
+    int getModelIdxByName (const juce::String& name) const;
     juce::String getModelTimestamp (int modelIdx);
     void searchPathForModels();
     void reloadModels();
