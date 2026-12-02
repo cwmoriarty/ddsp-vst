@@ -22,69 +22,161 @@ limitations under the License.
 #include "tensorflow/lite/model.h"
 #include "tensorflow/lite/optional_debug_tools.h"
 
+#include <set>
+
 namespace ddsp
 {
 
+static bool directoryHasTfliteModels (const juce::File& dir)
+{
+    if (! dir.isDirectory())
+        return false;
+    return ! dir.findChildFiles (juce::File::findFiles, false, "*.tflite").isEmpty();
+}
+
+static void appendBundleCandidates (const juce::File& baseFile, std::vector<juce::File>& candidates)
+{
+    if (baseFile == juce::File {})
+        return;
+
+    // Inside macOS/VST3 bundle Resources/Models.
+    candidates.push_back (baseFile.getChildFile ("Contents").getChildFile ("Resources").getChildFile ("Models"));
+    candidates.push_back (baseFile.getChildFile ("Resources").getChildFile ("Models"));
+
+    // Sibling Models/ directory next to the bundle or executable (e.g. extracted release archive).
+    candidates.push_back (baseFile.getSiblingFile ("Models"));
+
+    const auto parent = baseFile.getParentDirectory();
+    if (parent != juce::File {})
+    {
+        candidates.push_back (parent.getChildFile ("Resources").getChildFile ("Models"));
+        candidates.push_back (parent.getSiblingFile ("Resources").getChildFile ("Models"));
+        candidates.push_back (parent.getSiblingFile ("Models"));
+    }
+}
+
+static void appendAncestorRepoCandidates (const juce::File& startFile, std::vector<juce::File>& candidates)
+{
+    for (juce::File dir = startFile; dir != juce::File {} && ! dir.isRoot(); dir = dir.getParentDirectory())
+    {
+        candidates.push_back (dir.getChildFile ("models").getChildFile ("ddsp"));
+        if (dir == dir.getParentDirectory())
+            break;
+    }
+}
+
 ModelLibrary::ModelLibrary()
 {
-    loadEmbeddedModels();
+    pathToBundledModels = resolveBundledModelsDir();
     setPathToUserModels();
-    searchPathForModels();
+    reloadModels();
 }
 
 ModelLibrary::~ModelLibrary() {}
 
-void ModelLibrary::loadEmbeddedModels()
+juce::File ModelLibrary::resolveBundledModelsDir() const
 {
-    models.emplace_back (ModelInfo ("Flute",
-                                    loadModelTimestamp (BinaryData::Flute_tflite, BinaryData::Flute_tfliteSize),
-                                    BinaryData::Flute_tflite,
-                                    BinaryData::Flute_tfliteSize));
+    std::vector<juce::File> candidates;
 
-    models.emplace_back (ModelInfo ("Violin",
-                                    loadModelTimestamp (BinaryData::Violin_tflite, BinaryData::Violin_tfliteSize),
-                                    BinaryData::Violin_tflite,
-                                    BinaryData::Violin_tfliteSize));
+    // 1. Explicit environment variable override.
+    const auto envDir = juce::SystemStats::getEnvironmentVariable ("DDSP_MODELS_DIR", {});
+    if (envDir.isNotEmpty())
+        candidates.emplace_back (envDir);
 
-    models.emplace_back (ModelInfo ("Trumpet",
-                                    loadModelTimestamp (BinaryData::Trumpet_tflite, BinaryData::Trumpet_tfliteSize),
-                                    BinaryData::Trumpet_tflite,
-                                    BinaryData::Trumpet_tfliteSize));
+    // 2. Locations relative to the plugin bundle / standalone application and host executable.
+    const auto appFile = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
+    const auto exeFile = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+    appendBundleCandidates (appFile, candidates);
+    appendBundleCandidates (exeFile, candidates);
 
-    models.emplace_back (ModelInfo ("Saxophone",
-                                    loadModelTimestamp (BinaryData::Saxophone_tflite, BinaryData::Saxophone_tfliteSize),
-                                    BinaryData::Saxophone_tflite,
-                                    BinaryData::Saxophone_tfliteSize));
-    models.emplace_back (ModelInfo ("Bassoon",
-                                    loadModelTimestamp (BinaryData::Bassoon_tflite, BinaryData::Bassoon_tfliteSize),
-                                    BinaryData::Bassoon_tflite,
-                                    BinaryData::Bassoon_tfliteSize));
-    models.emplace_back (ModelInfo ("Clarinet",
-                                    loadModelTimestamp (BinaryData::Clarinet_tflite, BinaryData::Clarinet_tfliteSize),
-                                    BinaryData::Clarinet_tflite,
-                                    BinaryData::Clarinet_tfliteSize));
-    models.emplace_back (ModelInfo ("Melodica",
-                                    loadModelTimestamp (BinaryData::Melodica_tflite, BinaryData::Melodica_tfliteSize),
-                                    BinaryData::Melodica_tflite,
-                                    BinaryData::Melodica_tfliteSize));
-    models.emplace_back (ModelInfo ("Sitar",
-                                    loadModelTimestamp (BinaryData::Sitar_tflite, BinaryData::Sitar_tfliteSize),
-                                    BinaryData::Sitar_tflite,
-                                    BinaryData::Sitar_tfliteSize));
-    models.emplace_back (ModelInfo ("Trombone",
-                                    loadModelTimestamp (BinaryData::Trombone_tflite, BinaryData::Trombone_tfliteSize),
-                                    BinaryData::Trombone_tflite,
-                                    BinaryData::Trombone_tfliteSize));
-    models.emplace_back (ModelInfo ("Tuba",
-                                    loadModelTimestamp (BinaryData::Tuba_tflite, BinaryData::Tuba_tfliteSize),
-                                    BinaryData::Tuba_tflite,
-                                    BinaryData::Tuba_tfliteSize));
-    models.emplace_back (ModelInfo ("Vowels",
-                                    loadModelTimestamp (BinaryData::Vowels_tflite, BinaryData::Vowels_tfliteSize),
-                                    BinaryData::Vowels_tflite,
-                                    BinaryData::Vowels_tfliteSize));
+    // 3. Shared OS application support / data directories.
+    const auto commonAppData = juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory);
+    const auto userAppData = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+    candidates.push_back (commonAppData.getChildFile ("Magenta").getChildFile ("DDSP").getChildFile ("Models"));
+    candidates.push_back (userAppData.getChildFile ("Magenta").getChildFile ("DDSP").getChildFile ("Models"));
 
-    jassert (models.size() == kNumEmbeddedPredictControlsModels);
+#if JUCE_LINUX
+    const auto homeDir = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+    candidates.push_back (
+        homeDir.getChildFile (".local").getChildFile ("share").getChildFile ("ddsp-vst").getChildFile ("models"));
+    candidates.emplace_back ("/usr/local/share/ddsp-vst/models");
+    candidates.emplace_back ("/usr/share/ddsp-vst/models");
+#endif
+
+    // 4. Source checkout fallback (models/ddsp) for local builds, ctest, and CI pluginval.
+    appendAncestorRepoCandidates (appFile, candidates);
+    appendAncestorRepoCandidates (exeFile, candidates);
+
+    for (const auto& candidate : candidates)
+    {
+        if (directoryHasTfliteModels (candidate))
+            return candidate;
+    }
+
+    return {};
+}
+
+void ModelLibrary::loadBundledModels()
+{
+    models.clear();
+    numBundledModels = 0;
+
+    if (! pathToBundledModels.isDirectory())
+    {
+        DBG ("DDSP - No bundled models directory found.");
+        return;
+    }
+
+    // Preserve canonical ordering so Flute remains index 0 for existing DAW sessions.
+    const auto canonicalNames = juce::StringArray::fromTokens (
+        "Flute Violin Trumpet Saxophone Bassoon Clarinet Melodica Sitar Trombone Tuba Vowels", " ", "");
+
+    std::set<juce::String> loadedFilenames;
+    for (const auto& name : canonicalNames)
+    {
+        const auto file = pathToBundledModels.getChildFile (name + ".tflite");
+        if (file.existsAsFile() && loadModelFile (file, false))
+            loadedFilenames.insert (file.getFileName().toLowerCase());
+    }
+
+    auto extraFiles = pathToBundledModels.findChildFiles (juce::File::findFiles, false, "*.tflite");
+    extraFiles.sort();
+    for (const auto& file : extraFiles)
+    {
+        if (loadedFilenames.count (file.getFileName().toLowerCase()) > 0)
+            continue;
+        loadModelFile (file, true);
+    }
+
+    numBundledModels = models.size();
+}
+
+void ModelLibrary::reloadModels()
+{
+    loadBundledModels();
+    searchPathForModels();
+}
+
+bool ModelLibrary::loadModelFile (const juce::File& modelFile, bool validate)
+{
+    juce::MemoryBlock fileData;
+    if (! modelFile.loadFileAsData (fileData) || fileData.isEmpty())
+    {
+        if (validate)
+            showAlertWindow (modelFile.getFileNameWithoutExtension(), { "Could not read .tflite file.\n" });
+        return false;
+    }
+
+    const auto* dataPtr = static_cast<const char*> (fileData.getData());
+    const size_t dataSize = fileData.getSize();
+    const auto timestamp = loadModelTimestamp (dataPtr, dataSize);
+    ModelInfo modelInfo (modelFile.getFileNameWithoutExtension(), timestamp, dataPtr, dataSize);
+
+    if (validate && ! validateModel (modelInfo))
+        return false;
+
+    models.emplace_back (modelInfo);
+    return true;
 }
 
 void ModelLibrary::setPathToUserModels()
@@ -94,6 +186,10 @@ void ModelLibrary::setPathToUserModels()
 }
 
 void ModelLibrary::setPathToUserModels (const juce::File& dir) { pathToUserModels = dir; }
+
+void ModelLibrary::setPathToBundledModels (const juce::File& dir) { pathToBundledModels = dir; }
+
+juce::File ModelLibrary::getPathToBundledModels() const { return pathToBundledModels; }
 
 int ModelLibrary::getModelIdx (juce::String modelTimestamp)
 {
@@ -122,6 +218,9 @@ juce::File ModelLibrary::getPathToUserModels() { return pathToUserModels; }
 void ModelLibrary::searchPathForModels()
 {
     clearUserModels();
+    if (pathToUserModels == pathToBundledModels && pathToBundledModels != juce::File {})
+        return;
+
     if (pathToUserModels.createDirectory() == juce::Result::ok())
     {
         auto modelArray = pathToUserModels.findChildFiles (juce::File::findFiles, true, "*.tflite");
@@ -129,20 +228,7 @@ void ModelLibrary::searchPathForModels()
 
         for (auto& m : modelArray)
         {
-            juce::MemoryBlock fileData;
-            if (! m.loadFileAsData (fileData) || fileData.isEmpty())
-            {
-                showAlertWindow (m.getFileNameWithoutExtension(), { "Could not read .tflite file.\n" });
-                continue;
-            }
-
-            const auto* dataPtr = static_cast<const char*> (fileData.getData());
-            const size_t dataSize = fileData.getSize();
-            const auto timestamp = loadModelTimestamp (dataPtr, dataSize);
-            ModelInfo modelInfo (m.getFileNameWithoutExtension(), timestamp, dataPtr, dataSize);
-
-            if (validateModel (modelInfo))
-                models.emplace_back (modelInfo);
+            loadModelFile (m, true);
         }
     }
     else
@@ -351,7 +437,7 @@ bool ModelLibrary::validateModel (const ModelInfo& modelInfo)
 
 void ModelLibrary::clearUserModels()
 {
-    for (size_t i = models.size(); i > kNumEmbeddedPredictControlsModels; --i)
+    while (models.size() > numBundledModels)
     {
         models.pop_back();
     }

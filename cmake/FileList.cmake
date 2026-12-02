@@ -69,21 +69,8 @@ set(DDSP_ASSETS
     assets/icons/refresh_icon.svg
     assets/icons/logo_thin.svg
 
-    # pitch detection model
+    # pitch detection model (lightweight, embedded)
     models/pitch-detection/extract_features_micro.tflite
-
-    # DDSP models
-    models/ddsp/Bassoon.tflite
-    models/ddsp/Clarinet.tflite
-    models/ddsp/Flute.tflite
-    models/ddsp/Melodica.tflite
-    models/ddsp/Saxophone.tflite
-    models/ddsp/Sitar.tflite
-    models/ddsp/Trombone.tflite
-    models/ddsp/Trumpet.tflite
-    models/ddsp/Tuba.tflite
-    models/ddsp/Violin.tflite
-    models/ddsp/Vowels.tflite
 
 )
 
