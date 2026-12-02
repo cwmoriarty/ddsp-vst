@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.22)
 
 # Allow legacy fetched third-party dependencies (e.g. FP16/psimd) to configure cleanly under CMake 4.x.
 if(NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
@@ -43,6 +43,22 @@ if(JUCE_DISABLE_ASSERTIONS)
 endif()
 
 add_subdirectory(externals/JUCE "${CMAKE_CURRENT_BINARY_DIR}/juce-bin" EXCLUDE_FROM_ALL)
+
+# ------------------------------ CLAP --------------------------------- #
+
+include(FetchContent)
+option(DDSP_BUILD_CLAP "Build CLAP plugin format" ON)
+if(DDSP_BUILD_CLAP)
+    set(CMAKE_CXX_STANDARD 20)
+    set(CLAP_JUCE_EXTENSIONS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        clap-juce-extensions
+        GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+        GIT_TAG 3837f4a6ed2ab0ba46aba69ae5b7041c7c64ce74
+        GIT_SUBMODULES_RECURSE TRUE
+    )
+    FetchContent_MakeAvailable(clap-juce-extensions)
+endif()
 
 # ------------------------------- TFLite ------------------------------ #
 
@@ -102,10 +118,22 @@ target_link_libraries(${DDSP_EFFECT_TARGET}
 juce_generate_juce_header(${DDSP_EFFECT_TARGET})
 regroup_juce_target_sources(${DDSP_EFFECT_TARGET})
 
+if(DDSP_BUILD_CLAP)
+    clap_juce_extensions_plugin(TARGET ${DDSP_EFFECT_TARGET}
+        CLAP_ID "org.magenta.ddsp-effect"
+        CLAP_FEATURES audio-effect filter mono stereo
+        CLAP_MANUAL_URL "https://github.com/cwmoriarty/ddsp-vst"
+        CLAP_SUPPORT_URL "https://github.com/cwmoriarty/ddsp-vst/issues"
+    )
+endif()
+
 if(APPLE)
     set_target_properties(${DDSP_EFFECT_TARGET}_AU PROPERTIES XCODE_GENERATE_SCHEME ON)
     set_target_properties(${DDSP_EFFECT_TARGET}_VST3 PROPERTIES XCODE_GENERATE_SCHEME ON)
     set_target_properties(${DDSP_EFFECT_TARGET}_Standalone PROPERTIES XCODE_GENERATE_SCHEME ON)
+    if(DDSP_BUILD_CLAP)
+        set_target_properties(${DDSP_EFFECT_TARGET}_CLAP PROPERTIES XCODE_GENERATE_SCHEME ON)
+    endif()
 endif()
 
 # ---------------------------- DDSP Synth ----------------------------- #
@@ -140,10 +168,22 @@ target_link_libraries(${DDSP_SYNTH_TARGET}
 juce_generate_juce_header(${DDSP_SYNTH_TARGET})
 regroup_juce_target_sources(${DDSP_SYNTH_TARGET})
 
+if(DDSP_BUILD_CLAP)
+    clap_juce_extensions_plugin(TARGET ${DDSP_SYNTH_TARGET}
+        CLAP_ID "org.magenta.ddsp-synth"
+        CLAP_FEATURES instrument synthesizer mono stereo
+        CLAP_MANUAL_URL "https://github.com/cwmoriarty/ddsp-vst"
+        CLAP_SUPPORT_URL "https://github.com/cwmoriarty/ddsp-vst/issues"
+    )
+endif()
+
 if(APPLE)
     set_target_properties(${DDSP_SYNTH_TARGET}_AU PROPERTIES XCODE_GENERATE_SCHEME ON)
     set_target_properties(${DDSP_SYNTH_TARGET}_VST3 PROPERTIES XCODE_GENERATE_SCHEME ON)
     set_target_properties(${DDSP_SYNTH_TARGET}_Standalone PROPERTIES XCODE_GENERATE_SCHEME ON)
+    if(DDSP_BUILD_CLAP)
+        set_target_properties(${DDSP_SYNTH_TARGET}_CLAP PROPERTIES XCODE_GENERATE_SCHEME ON)
+    endif()
 endif()
 
 # ----------------------- DDSP Unit Test Runner ----------------------- #
