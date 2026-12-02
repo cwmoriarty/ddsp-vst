@@ -21,6 +21,8 @@ env:
   SYNTH_VST3_PATH: "DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3"
   EFFECT_AU_PATH: "DDSPEffect_artefacts/Release/AU/DDSP Effect.component"
   SYNTH_AU_PATH: "DDSPSynth_artefacts/Release/AU/DDSP Synth.component"
+  EFFECT_CLAP_PATH: "DDSPEffect_artefacts/Release/CLAP/DDSP Effect.clap"
+  SYNTH_CLAP_PATH: "DDSPSynth_artefacts/Release/CLAP/DDSP Synth.clap"
 
 jobs:
   build_and_test:
@@ -35,21 +37,29 @@ jobs:
             arch: arm64
             pluginval_zip: pluginval_macOS.zip
             pluginval_bin: pluginval.app/Contents/MacOS/pluginval
+            clapval_zip: clap-validator-0.4.1-127-g152b982-macos-universal.zip
+            clapval_bin: ./binaries/clap-validator
           - label: macOS-x86_64
             os: macos-15-intel
             arch: x86_64
             pluginval_zip: pluginval_macOS.zip
             pluginval_bin: pluginval.app/Contents/MacOS/pluginval
+            clapval_zip: clap-validator-0.4.1-127-g152b982-macos-universal.zip
+            clapval_bin: ./binaries/clap-validator
           - label: Windows-x86_64
             os: windows-latest
             arch: x86_64
             pluginval_zip: pluginval_Windows.zip
             pluginval_bin: ./pluginval.exe
+            clapval_zip: clap-validator-0.4.1-127-g152b982-windows.zip
+            clapval_bin: ./clap-validator.exe
           - label: Linux-x86_64
             os: ubuntu-latest
             arch: x86_64
             pluginval_zip: pluginval_Linux.zip
             pluginval_bin: ./pluginval
+            clapval_zip: clap-validator-0.4.1-127-g152b982-ubuntu-22.04.zip
+            clapval_bin: ./clap-validator
 
     steps:
       - name: Checkout code
@@ -119,9 +129,11 @@ jobs:
           mkdir -p "$STAGE/Models"
           ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$STAGE/DDSP Effect.vst3"
           ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/AU/DDSP Effect.component" "$STAGE/DDSP Effect.component"
+          ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/CLAP/DDSP Effect.clap" "$STAGE/DDSP Effect.clap"
           ditto "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect.app" "$STAGE/DDSP Effect.app"
           ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$STAGE/DDSP Synth.vst3"
           ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/AU/DDSP Synth.component" "$STAGE/DDSP Synth.component"
+          ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/CLAP/DDSP Synth.clap" "$STAGE/DDSP Synth.clap"
           ditto "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth.app" "$STAGE/DDSP Synth.app"
           cp models/ddsp/*.tflite models/ddsp/LICENSE "$STAGE/Models/"
           cp scripts/install_macos.sh "$STAGE/Install DDSP-VST.command"
@@ -135,8 +147,10 @@ jobs:
           $stage = "DDSP-VST-windows-x86_64"
           New-Item -ItemType Directory -Force -Path "$stage/Models" | Out-Null
           Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$stage/"
+          Copy-Item -Force "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/CLAP/DDSP Effect.clap" "$stage/"
           Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect.exe" "$stage/"
           Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$stage/"
+          Copy-Item -Force "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/CLAP/DDSP Synth.clap" "$stage/"
           Copy-Item -Recurse "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth.exe" "$stage/"
           Copy-Item "models/ddsp/*.tflite", "models/ddsp/LICENSE" "$stage/Models/"
           Copy-Item "scripts/install_windows.ps1" "$stage/install.ps1"
@@ -149,9 +163,11 @@ jobs:
           mkdir -p "$STAGE/Models"
           cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/VST3/DDSP Effect.vst3" "$STAGE/"
           cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/LV2/DDSP Effect.lv2" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/CLAP/DDSP Effect.clap" "$STAGE/"
           cp -a "${{ env.BUILD_DIR }}/DDSPEffect_artefacts/Release/Standalone/DDSP Effect" "$STAGE/"
           cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/VST3/DDSP Synth.vst3" "$STAGE/"
           cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/LV2/DDSP Synth.lv2" "$STAGE/"
+          cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/CLAP/DDSP Synth.clap" "$STAGE/"
           cp -a "${{ env.BUILD_DIR }}/DDSPSynth_artefacts/Release/Standalone/DDSP Synth" "$STAGE/"
           cp models/ddsp/*.tflite models/ddsp/LICENSE "$STAGE/Models/"
           cp scripts/install_linux.sh "$STAGE/install.sh"
@@ -165,26 +181,36 @@ jobs:
           path: DDSP-VST-*.zip
           if-no-files-found: error
 
-      - name: Download Pluginval
+      - name: Download Pluginval and CLAP Validator
         working-directory: ${{ env.BUILD_DIR }}
         shell: bash
         run: |
           curl -fLO "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/${{ matrix.pluginval_zip }}"
           unzip -o "${{ matrix.pluginval_zip }}"
           chmod +x "${{ matrix.pluginval_bin }}" || true
+          curl -fLO "https://github.com/free-audio/clap-validator/releases/download/0.4.1/${{ matrix.clapval_zip }}"
+          unzip -o "${{ matrix.clapval_zip }}"
+          for tg in clap-validator-*.tar.gz; do
+            [[ -f "$tg" ]] && tar -xzf "$tg"
+          done
+          chmod +x "${{ matrix.clapval_bin }}" || true
 
-      - name: Validate VST3 plugins with Pluginval
+      - name: Validate VST3 and CLAP plugins
         if: runner.os != 'Linux'
         working-directory: ${{ env.BUILD_DIR }}
         shell: bash
         run: |
           "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.SYNTH_VST3_PATH }}"
           "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.EFFECT_VST3_PATH }}"
+          "${{ matrix.clapval_bin }}" validate "${{ env.SYNTH_CLAP_PATH }}"
+          "${{ matrix.clapval_bin }}" validate "${{ env.EFFECT_CLAP_PATH }}"
 
-      - name: Validate VST3 plugins with Pluginval (Linux)
+      - name: Validate VST3 and CLAP plugins (Linux)
         if: runner.os == 'Linux'
         working-directory: ${{ env.BUILD_DIR }}
         shell: bash
         run: |
           xvfb-run -a "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.SYNTH_VST3_PATH }}"
           xvfb-run -a "${{ matrix.pluginval_bin }}" --strictness-level 5 --validate "${{ env.EFFECT_VST3_PATH }}"
+          xvfb-run -a "${{ matrix.clapval_bin }}" validate "${{ env.SYNTH_CLAP_PATH }}"
+          xvfb-run -a "${{ matrix.clapval_bin }}" validate "${{ env.EFFECT_CLAP_PATH }}"
