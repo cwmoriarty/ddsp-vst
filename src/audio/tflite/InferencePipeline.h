@@ -103,6 +103,8 @@ private:
             inputInterpolator.reset();
             wasActive = false;
             morphWasActive = false;
+            gateOpen = true;
+            gateEnvelope = 1.0f;
         }
 
         std::unique_ptr<FeatureExtractionModel> featureModel;
@@ -116,6 +118,23 @@ private:
         SynthesisControls morphSynthesisInput;
         bool wasActive = false;
         bool morphWasActive = false;
+        bool gateOpen = true;
+        float gateEnvelope = 1.0f;
+    };
+
+    struct EffectHopParams
+    {
+        float harmonicGain = 1.0f;
+        float noiseGain = 1.0f;
+        float morphAmount = 0.0f;
+        float stereoWidth = 0.0f;
+        int pitchShift = 0;
+        float inputPitch = 0.0f;
+        float inputGain = 0.0f;
+        float gateThresholdDb = -80.0f;
+        float pitchSnap = 0.0f;
+        int scaleIndex = 0;
+        int rootKey = 0;
     };
 
     static constexpr int kNumStereoChannels = 2;
@@ -138,22 +157,11 @@ private:
                          int pitchShift,
                          float inputPitch,
                          float inputGain);
-    void renderEffectHop (float harmonicGain,
-                          float noiseGain,
-                          float morphAmount,
-                          float stereoWidth,
-                          int pitchShift,
-                          float inputPitch,
-                          float inputGain);
+    void renderEffectHop (const EffectHopParams& params);
     void processEffectChannel (EffectChannelDsp& ch,
                                const float* inputSamples,
                                float* outputSamples,
-                               float harmonicGain,
-                               float noiseGain,
-                               float morphAmount,
-                               int pitchShift,
-                               float inputPitch,
-                               float inputGain);
+                               const EffectHopParams& params);
 
     // Param state.
     juce::AudioProcessorValueTreeState& tree;

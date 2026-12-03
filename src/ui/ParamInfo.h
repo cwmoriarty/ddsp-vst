@@ -34,6 +34,8 @@ struct ParamInfo
     int numDecimalPlaces;
     juce::String unit;
     bool isToggleParam = false;
+    bool offAtMin = false;
+    juce::StringArray valueLabels {};
 };
 
 using ParamGroupList = std::vector<std::pair<juce::String, std::vector<ParamInfo>>>;

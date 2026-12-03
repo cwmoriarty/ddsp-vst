@@ -160,6 +160,12 @@ void PresetManager::addFactoryPresets()
         { "Morph", 50.0f }, { "DryWet", 90.0f }, { "ReverbSize", 0.5f }, { "ReverbWet", 0.25f }
     };
     presets.push_back (makeFactoryPreset ("Flute-Violin Morph", "Flute", morphParams, "Violin"));
+
+    const std::vector<std::pair<juce::String, float>> vocalSnapParams = {
+        { "InputGate", -42.0f }, { "PitchSnap", 100.0f }, { "PitchScale", 1.0f }, { "PitchRoot", 0.0f },
+        { "ReverbWet", 0.25f }
+    };
+    presets.push_back (makeFactoryPreset ("Vocal C-Major Flute", "Flute", vocalSnapParams));
 #endif
 }
 
