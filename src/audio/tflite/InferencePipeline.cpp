@@ -299,12 +299,7 @@ void InferencePipeline::renderSynthHop (float harmonicGain,
 void InferencePipeline::processEffectChannel (EffectChannelDsp& ch,
                                               const float* inputSamples,
                                               float* outputSamples,
-                                              float harmonicGain,
-                                              float noiseGain,
-                                              float morphAmount,
-                                              int pitchShift,
-                                              float inputPitch,
-                                              float inputGain)
+                                              const EffectHopParams& params)
 {
     ch.wasActive = true;
     ch.inputInterpolator.process (sampleRate / kModelSampleRate_Hz,
@@ -315,15 +310,23 @@ void InferencePipeline::processEffectChannel (EffectChannelDsp& ch,
 
     ch.featureModel->call (resampledModelInputBuffer, ch.features);
 
-    ch.features.f0_hz = offsetPitch (ch.features.f0_hz, pitchShift);
+    if (params.pitchSnap > 1e-4f)
+        ch.features.f0_hz =
+            quantizePitchToScale (ch.features.f0_hz, params.pitchSnap, params.scaleIndex, params.rootKey);
+
+    ch.features.f0_hz = offsetPitch (ch.features.f0_hz, params.pitchShift);
     ch.features.f0_norm = normalizedPitch (ch.features.f0_hz);
 
-    AudioFeatures shiftedFeatures = ch.features;
-    shiftedFeatures.f0_norm -= inputPitch;
-    shiftedFeatures.loudness_norm -= inputGain;
+    const float gateGain =
+        updateNoiseGateEnvelope (ch.features.loudness_db, params.gateThresholdDb, ch.gateOpen, ch.gateEnvelope);
+    ch.features.loudness_norm *= gateGain;
 
-    const bool useMorph = (morphAmount > 1e-4f && ch.morphModel != nullptr);
-    if (useMorph && morphAmount >= 1.0f - 1e-4f)
+    AudioFeatures shiftedFeatures = ch.features;
+    shiftedFeatures.f0_norm -= params.inputPitch;
+    shiftedFeatures.loudness_norm -= params.inputGain;
+
+    const bool useMorph = (params.morphAmount > 1e-4f && ch.morphModel != nullptr);
+    if (useMorph && params.morphAmount >= 1.0f - 1e-4f)
     {
         if (! ch.morphWasActive)
             ch.morphModel->reset();
@@ -339,7 +342,7 @@ void InferencePipeline::processEffectChannel (EffectChannelDsp& ch,
                 ch.morphModel->reset();
             ch.morphWasActive = true;
             ch.morphModel->call (shiftedFeatures, ch.morphSynthesisInput);
-            blendSynthesisControls (ch.synthesisInput, ch.morphSynthesisInput, morphAmount);
+            blendSynthesisControls (ch.synthesisInput, ch.morphSynthesisInput, params.morphAmount);
         }
         else if (ch.morphWasActive && ch.morphModel != nullptr)
         {
@@ -348,11 +351,11 @@ void InferencePipeline::processEffectChannel (EffectChannelDsp& ch,
         }
     }
 
-    ch.synthesisInput.amplitude *= harmonicGain;
-    juce::FloatVectorOperations::multiply (
-        ch.synthesisInput.noiseAmps.data(), noiseGain, static_cast<int> (ch.synthesisInput.noiseAmps.size()));
-
     auto& synth = ch.synthesisInput;
+    synth.amplitude *= params.harmonicGain * gateGain;
+    juce::FloatVectorOperations::multiply (
+        synth.noiseAmps.data(), params.noiseGain * gateGain, static_cast<int> (synth.noiseAmps.size()));
+
     const auto& harmonicOutput = ch.harmonicSynthesizer.render (synth.harmonics, synth.amplitude, synth.f0_hz);
     const auto& noiseOutput = ch.noiseSynthesizer.render (synth.noiseAmps);
 
@@ -363,13 +366,7 @@ void InferencePipeline::processEffectChannel (EffectChannelDsp& ch,
     }
 }
 
-void InferencePipeline::renderEffectHop (float harmonicGain,
-                                         float noiseGain,
-                                         float morphAmount,
-                                         float stereoWidth,
-                                         int pitchShift,
-                                         float inputPitch,
-                                         float inputGain)
+void InferencePipeline::renderEffectHop (const EffectHopParams& params)
 {
     jassert (modelInputBuffer.getNumSamples() == userFrameSize);
     inputRingBuffer.copy (modelInputBuffer);
@@ -377,42 +374,25 @@ void InferencePipeline::renderEffectHop (float harmonicGain,
     float* outL = synthesisBuffer.getWritePointer (0);
     float* outR = synthesisBuffer.getWritePointer (1);
 
-    const bool dualMonoStereo = (stereoWidth > 1e-4f && inputIsStereo.load (std::memory_order_relaxed)
+    const bool dualMonoStereo = (params.stereoWidth > 1e-4f && inputIsStereo.load (std::memory_order_relaxed)
                                  && effectChannels[1] != nullptr && effectChannels[1]->model != nullptr);
 
     if (dualMonoStereo)
     {
-        processEffectChannel (*effectChannels[0],
-                              modelInputBuffer.getReadPointer (0),
-                              outL,
-                              harmonicGain,
-                              noiseGain,
-                              morphAmount,
-                              pitchShift,
-                              inputPitch,
-                              inputGain);
-        processEffectChannel (*effectChannels[1],
-                              modelInputBuffer.getReadPointer (1),
-                              outR,
-                              harmonicGain,
-                              noiseGain,
-                              morphAmount,
-                              pitchShift,
-                              inputPitch,
-                              inputGain);
+        processEffectChannel (*effectChannels[0], modelInputBuffer.getReadPointer (0), outL, params);
+        processEffectChannel (*effectChannels[1], modelInputBuffer.getReadPointer (1), outR, params);
 
         for (int i = 0; i < kModelHopSize; ++i)
         {
             const float mid = 0.5f * (outL[i] + outR[i]);
-            const float side = 0.5f * (outL[i] - outR[i]) * stereoWidth;
+            const float side = 0.5f * (outL[i] - outR[i]) * params.stereoWidth;
             outL[i] = mid + side;
             outR[i] = mid - side;
         }
 
-        const auto& dominant =
-            (effectChannels[1]->features.loudness_norm > effectChannels[0]->features.loudness_norm)
-                ? effectChannels[1]->features
-                : effectChannels[0]->features;
+        const auto& f0 = effectChannels[0]->features;
+        const auto& f1 = effectChannels[1]->features;
+        const auto& dominant = (f1.loudness_norm > f0.loudness_norm) ? f1 : f0;
         currentPitch.store (dominant.f0_norm);
         currentRMS.store (dominant.loudness_norm);
     }
@@ -434,15 +414,7 @@ void InferencePipeline::renderEffectHop (float harmonicGain,
             std::memcpy (monoDst, inL, static_cast<size_t> (userFrameSize) * sizeof (float));
         }
 
-        processEffectChannel (*effectChannels[0],
-                              monoDst,
-                              outL,
-                              harmonicGain,
-                              noiseGain,
-                              morphAmount,
-                              pitchShift,
-                              inputPitch,
-                              inputGain);
+        processEffectChannel (*effectChannels[0], monoDst, outL, params);
         std::memcpy (outR, outL, static_cast<size_t> (kModelHopSize) * sizeof (float));
 
         currentPitch.store (effectChannels[0]->features.f0_norm);
@@ -540,7 +512,23 @@ void InferencePipeline::render()
 #if JucePlugin_IsSynth
         renderSynthHop (harmonicGain, noiseGain, morphAmount, stereoAmount, pitchShift, inputPitch, inputGain);
 #else
-        renderEffectHop (harmonicGain, noiseGain, morphAmount, stereoAmount, pitchShift, inputPitch, inputGain);
+        EffectHopParams effectParams;
+        effectParams.harmonicGain = harmonicGain;
+        effectParams.noiseGain = noiseGain;
+        effectParams.morphAmount = morphAmount;
+        effectParams.stereoWidth = stereoAmount;
+        effectParams.pitchShift = pitchShift;
+        effectParams.inputPitch = inputPitch;
+        effectParams.inputGain = inputGain;
+        if (auto* gateParam = tree.getRawParameterValue ("InputGate"))
+            effectParams.gateThresholdDb = gateParam->load();
+        if (auto* snapParam = tree.getRawParameterValue ("PitchSnap"))
+            effectParams.pitchSnap = juce::jlimit (0.0f, 1.0f, snapParam->load() / 100.0f);
+        if (auto* scaleParam = tree.getRawParameterValue ("PitchScale"))
+            effectParams.scaleIndex = juce::roundToInt (scaleParam->load());
+        if (auto* rootParam = tree.getRawParameterValue ("PitchRoot"))
+            effectParams.rootKey = juce::roundToInt (rootParam->load());
+        renderEffectHop (effectParams);
 #endif
 
         for (int c = 0; c < kNumStereoChannels; ++c)

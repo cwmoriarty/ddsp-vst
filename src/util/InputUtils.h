@@ -20,6 +20,7 @@ limitations under the License.
 #include "JuceHeader.h"
 
 #include <cmath>
+#include <cstdint>
 
 namespace ddsp
 {
@@ -95,6 +96,73 @@ static inline float applySafetyLimiter (float sample)
 
     const float shaped = kThreshold + kHeadroom * std::tanh ((absSample - kThreshold) / kHeadroom);
     return sample >= 0.0f ? shaped : -shaped;
+}
+
+// Quantizes a pitch in Hz toward the nearest note in the chosen musical scale.
+// scaleIndex: 0=Chromatic, 1=Major, 2=Minor, 3=Pentatonic. rootKey: 0=C .. 11=B.
+static inline float quantizePitchToScale (float f0_hz, float snapAmount, int scaleIndex, int rootKey)
+{
+    if (snapAmount <= 1e-4f || f0_hz <= 1.0f || ! std::isfinite (f0_hz))
+        return f0_hz;
+
+    static constexpr uint16_t kScaleMasks[4] = {
+        0x0FFF, // Chromatic
+        0x0AB5, // Major:      0, 2, 4, 5, 7, 9, 11
+        0x05AD, // Minor:      0, 2, 3, 5, 7, 8, 10
+        0x0295, // Pentatonic: 0, 2, 4, 7, 9
+    };
+
+    const int safeScale = juce::jlimit (0, 3, scaleIndex);
+    const int safeRoot = ((rootKey % 12) + 12) % 12;
+    const uint16_t mask = kScaleMasks[safeScale];
+
+    const float midiNote = kSemitonesPerOctave * (std::log2 (f0_hz) - std::log2 (kFreqA4_Hz)) + kMidiNoteA4;
+    const int centerNote = juce::roundToInt (midiNote);
+
+    int bestNote = centerNote;
+    float bestDist = 1e9f;
+    for (int delta = -6; delta <= 6; ++delta)
+    {
+        const int candidate = centerNote + delta;
+        const int pitchClass = ((candidate - safeRoot) % 12 + 12) % 12;
+        if ((mask & (1u << pitchClass)) != 0u)
+        {
+            const float dist = std::abs (static_cast<float> (candidate) - midiNote);
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                bestNote = candidate;
+            }
+        }
+    }
+
+    const float clampedSnap = juce::jlimit (0.0f, 1.0f, snapAmount);
+    const float quantizedMidi = midiNote + clampedSnap * (static_cast<float> (bestNote) - midiNote);
+    return std::pow (2.0f, (quantizedMidi - kMidiNoteA4) / kSemitonesPerOctave) * kFreqA4_Hz;
+}
+
+// Smooth hop-rate hysteresis noise gate. Disabled when thresholdDb <= -79.5 dB.
+static inline float updateNoiseGateEnvelope (float loudnessDb, float thresholdDb, bool& gateOpen, float& envelope)
+{
+    if (thresholdDb <= -79.5f)
+    {
+        gateOpen = true;
+        envelope = 1.0f;
+        return 1.0f;
+    }
+
+    constexpr float kHysteresisDb = 4.0f;
+    if (! gateOpen && loudnessDb >= thresholdDb)
+        gateOpen = true;
+    else if (gateOpen && loudnessDb < (thresholdDb - kHysteresisDb))
+        gateOpen = false;
+
+    if (gateOpen)
+        envelope = std::min (1.0f, envelope + 0.5f);
+    else
+        envelope = (envelope < 1e-3f) ? 0.0f : (envelope * 0.72f);
+
+    return envelope;
 }
 
 } // namespace ddsp

@@ -692,3 +692,72 @@ TEST (StereoWidthTest, DualMonoEffectPreservesStereoDifferenceAtFullWidth)
     EXPECT_NEAR (runWithWidth (0.0f), 0.0, 1e-3);
     EXPECT_GT (runWithWidth (100.0f), 5.0);
 }
+
+TEST (InputGateAndPitchSnapTest, QuantizePitchToScaleAndHysteresisNoiseGate)
+{
+    // C Major scale (scaleIndex=1, rootKey=0): C#4 (277.18 Hz) snaps to C4 (261.63 Hz) or D4 (293.66 Hz).
+    // 285 Hz is slightly sharp of C#4 -> closest C Major note is D4 (293.66 Hz).
+    const float snappedMajor = ddsp::quantizePitchToScale (285.0f, 1.0f, 1, 0);
+    EXPECT_NEAR (snappedMajor, 293.66f, 0.5f);
+
+    // 50% snap moves halfway in log-frequency space between 285 Hz and 293.66 Hz.
+    const float halfSnap = ddsp::quantizePitchToScale (285.0f, 0.5f, 1, 0);
+    EXPECT_GT (halfSnap, 287.0f);
+    EXPECT_LT (halfSnap, 292.0f);
+
+    // Chromatic snap (scaleIndex=0): 448 Hz snaps to A4 (440 Hz).
+    const float snappedChromatic = ddsp::quantizePitchToScale (448.0f, 1.0f, 0, 0);
+    EXPECT_NEAR (snappedChromatic, 440.0f, 0.5f);
+
+    // Pentatonic C Major (0,2,4,7,9): F4 (349.23 Hz, MIDI 65) is outside pentatonic; nearest is E4 (329.63 Hz, MIDI 64).
+    const float snappedPentatonic = ddsp::quantizePitchToScale (349.23f, 1.0f, 3, 0);
+    EXPECT_NEAR (snappedPentatonic, 329.63f, 0.5f);
+
+    // Disabled gate (-80 dB) always stays open at 1.0.
+    bool gateOpen = true;
+    float env = 1.0f;
+    EXPECT_FLOAT_EQ (ddsp::updateNoiseGateEnvelope (-70.0f, -80.0f, gateOpen, env), 1.0f);
+    EXPECT_TRUE (gateOpen);
+
+    // Active gate (-30 dB): quiet signal (-50 dB) closes smoothly to 0.0; loud signal (-20 dB) reopens quickly.
+    for (int i = 0; i < 30; ++i)
+        ddsp::updateNoiseGateEnvelope (-50.0f, -30.0f, gateOpen, env);
+    EXPECT_FALSE (gateOpen);
+    EXPECT_FLOAT_EQ (env, 0.0f);
+
+    // Hysteresis: -32 dB stays closed until reaching -30 dB.
+    ddsp::updateNoiseGateEnvelope (-32.0f, -30.0f, gateOpen, env);
+    EXPECT_FALSE (gateOpen);
+
+    // Above threshold (-25 dB): opens back to 1.0 in 2 hops.
+    ddsp::updateNoiseGateEnvelope (-25.0f, -30.0f, gateOpen, env);
+    EXPECT_TRUE (gateOpen);
+    ddsp::updateNoiseGateEnvelope (-25.0f, -30.0f, gateOpen, env);
+    EXPECT_FLOAT_EQ (env, 1.0f);
+
+    // End-to-end gated silence on Effect processor with InputGate = -10 dB and low-level noise.
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+    DDSPAudioProcessor proc (/*singleThreaded=*/true);
+    auto* gateParam = proc.getValueTree().getParameter ("InputGate");
+    ASSERT_NE (gateParam, nullptr);
+    gateParam->setValueNotifyingHost (gateParam->convertTo0to1 (-10.0f));
+    proc.prepareToPlay (48000.0, 512);
+
+    juce::MidiBuffer midi;
+    float tailPeak = 0.0f;
+    for (int b = 0; b < 40; ++b)
+    {
+        juce::AudioBuffer<float> buf (2, 512);
+        for (int i = 0; i < 512; ++i)
+        {
+            const float quiet = 0.0005f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * i / 48000.0f);
+            buf.setSample (0, i, quiet);
+            buf.setSample (1, i, quiet);
+        }
+        proc.processBlock (buf, midi);
+        if (b >= 30)
+            tailPeak = std::max (tailPeak, buf.getMagnitude (0, 512));
+    }
+    EXPECT_LT (tailPeak, 1e-3f);
+    proc.releaseResources();
+}

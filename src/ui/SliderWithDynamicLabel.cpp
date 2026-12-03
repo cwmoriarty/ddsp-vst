@@ -79,7 +79,16 @@ void SliderWithDynamicLabel::updateLabel()
         value = 0.0f;
     }
 
-    if (info.isToggleParam)
+    if (! info.valueLabels.isEmpty())
+    {
+        const int idx = juce::jlimit (0, info.valueLabels.size() - 1, juce::roundToInt (value - info.rangeMin));
+        valueText = info.valueLabels[idx];
+    }
+    else if (info.offAtMin && value <= info.rangeMin + 0.5f * info.rangeInterval)
+    {
+        valueText = "Off";
+    }
+    else if (info.isToggleParam)
     {
         valueText = (value >= 0.5f) ? "On" : "Off";
     }
