@@ -40,9 +40,6 @@ ContentComponent::ContentComponent (DDSPAudioProcessor& audioProcessor)
 {
     pitchLabel.reset (new juce::Label ("new label", TRANS ("Pitch")));
     addAndMakeVisible (pitchLabel.get());
-    pitchLabel->setFont (juce::Font ("Google Sans", kTextSize, juce::Font::plain)
-                             .withTypefaceStyle ("Regular")
-                             .withExtraKerningFactor (0.025f));
     pitchLabel->setJustificationType (juce::Justification::centred);
     pitchLabel->setEditable (false, false, false);
     pitchLabel->setColour (juce::Label::textColourId, juce::Colour (juce::Colour (kLabelTextColour)));
@@ -51,21 +48,16 @@ ContentComponent::ContentComponent (DDSPAudioProcessor& audioProcessor)
 
     loudnessLabel.reset (new juce::Label ("new label", TRANS ("Volume")));
     addAndMakeVisible (loudnessLabel.get());
-    loudnessLabel->setFont (juce::Font ("Google Sans", kTextSize, juce::Font::plain)
-                                .withTypefaceStyle ("Regular")
-                                .withExtraKerningFactor (0.025f));
     loudnessLabel->setJustificationType (juce::Justification::centred);
     loudnessLabel->setEditable (false, false, false);
     loudnessLabel->setColour (juce::Label::textColourId, juce::Colour (juce::Colour (kLabelTextColour)));
 
     loudnessLabel->setBounds (8, 248, 96, 24);
 
-    loudnessLabel->setFont (juce::Font (kFont, kTextSize, juce::Font::plain)
-                                .withTypefaceStyle ("Regular")
-                                .withExtraKerningFactor (kKerningFactor));
-    pitchLabel->setFont (juce::Font (kFont, kTextSize, juce::Font::plain)
-                             .withTypefaceStyle ("Regular")
-                             .withExtraKerningFactor (kKerningFactor));
+    const auto fontOpts = juce::FontOptions (kFont, "Regular", kTextSize).withKerningFactor (kKerningFactor);
+    const juce::Font labelFont (fontOpts);
+    loudnessLabel->setFont (labelFont);
+    pitchLabel->setFont (labelFont);
     addAndMakeVisible (&topPanel);
     addAndMakeVisible (&bottomPanel);
     addAndMakeVisible (&modelVisualizer);

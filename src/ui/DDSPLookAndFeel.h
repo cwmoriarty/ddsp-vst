@@ -189,9 +189,7 @@ class DDSPLookAndFeel : public juce::LookAndFeel_V4
 private:
     juce::Font getCommonMenuFont()
     {
-        return juce::Font (kFont, kTextSize, juce::Font::plain)
-            .withTypefaceStyle ("Regular")
-            .withExtraKerningFactor (kKerningFactor);
+        return juce::Font (juce::FontOptions (kFont, "Regular", kTextSize).withKerningFactor (kKerningFactor));
     }
 };
 

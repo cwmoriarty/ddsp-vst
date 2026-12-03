@@ -17,9 +17,10 @@ Audio plugins (**VST3**, **AU**, **CLAP**, **LV2**) and Standalone apps for **DD
 ## Features
 
 - **11 Shared Instrument Models**: Flute, Violin, Trumpet, Saxophone, Bassoon, Clarinet, Melodica, Sitar, Trombone, Tuba, and Vowels loaded from a shared `Models/` folder, plus custom `.tflite` model support.
-- **DDSP Effect**: Real-time audio timbre transfer with latency-compensated `Dry / Wet` mix, smoothed gain parameters, reverb, and a soft-knee output safety limiter.
-- **DDSP Synth**: 6-voice polyphonic synthesis with mono legato mode (`Voices = 1`), `Glide` portamento, sustain pedal (`CC64`), `CC1` vibrato, `CC11`/`CC2` expression/breath, MPE per-note pitch bend, pressure, and `CC74` timbre slide, and 20 ms latency.
-- **Preset Manager**: Built-in factory presets and user `.ddsppreset` save/load/delete, exposed to DAW program selectors.
+- **Dual-Model Timbre Morphing**: Select a secondary instrument model (`->`) and blend timbres in real time with the `Morph` control on both `DDSP Effect` and `DDSP Synth`.
+- **DDSP Effect**: Real-time audio timbre transfer with latency-compensated `Dry / Wet` mix, dual-mono stereo `Width`, input noise `Gate`, scale `Pitch Snap` (`Chromatic`, `Major`, `Minor`, `Pentatonic`), reverb, and a soft-knee output safety limiter.
+- **DDSP Synth**: 6-voice polyphonic synthesis with stereo voice `Spread`, mono legato mode (`Voices = 1`), `Glide` portamento, sustain pedal (`CC64`), `CC1` vibrato, `CC11`/`CC2` expression/breath, MPE per-note pitch bend, pressure, and `CC74` timbre slide, and 20 ms latency.
+- **Preset Manager**: Built-in factory presets and user `.ddsppreset` save/load/delete (including Model B morph pairs), exposed to DAW program selectors.
 - **Modern Formats**: Universal macOS (`arm64` + `x86_64`, Developer ID signed & Apple-notarized), Windows `x86_64`, and Linux `x86_64` across VST3, AU (macOS), CLAP, LV2 (Linux), and Standalone.
 
 ## Installation

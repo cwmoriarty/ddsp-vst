@@ -34,9 +34,8 @@ SliderWithDynamicLabel::SliderWithDynamicLabel (const ParamInfo& i)
 
     label.reset (new juce::Label ("new label", TRANS (info.paramName)));
     addAndMakeVisible (label.get());
-    label->setFont (juce::Font (kFont, kTextSize, juce::Font::plain)
-                        .withTypefaceStyle ("Regular")
-                        .withExtraKerningFactor (kKerningFactor));
+    const auto fontOpts = juce::FontOptions (kFont, "Regular", kTextSize).withKerningFactor (kKerningFactor);
+    label->setFont (juce::Font (fontOpts));
     label->setJustificationType (juce::Justification::centredTop);
     label->setEditable (false, false, false);
     label->setColour (juce::Label::textColourId, juce::Colour (DDSPColourPalette::kLabelTextColour));

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.4.0)"
+        description: "Release tag (e.g. v1.5.0)"
         required: true
         type: string
       draft:
@@ -65,7 +65,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -194,7 +194,7 @@ jobs:
           zip -r "${STAGE}.zip" "$STAGE"
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.label }}
           path: DDSP-VST-*.zip
@@ -208,7 +208,7 @@ jobs:
       signed: ${{ steps.signing.outputs.enabled }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve release version
         id: version
@@ -219,13 +219,13 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Download macOS arm64 artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-macOS-arm64
           path: dl-arm64
 
       - name: Download macOS x86_64 artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: release-macOS-x86_64
           path: dl-x86_64
@@ -293,7 +293,7 @@ jobs:
           security list-keychains -d user -s login.keychain-db || true
 
       - name: Upload macOS Universal release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-macOS-universal
           path: dist/*
@@ -313,7 +313,7 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Download release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
 

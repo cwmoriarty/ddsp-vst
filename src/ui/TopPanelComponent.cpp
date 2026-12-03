@@ -77,7 +77,8 @@ TopPanelComponent::TopPanelComponent (DDSPAudioProcessor& p) : audioProcessor (p
     const auto versionString = "Version " + juce::String (ProjectInfo::versionString);
     versionLabel = std::make_unique<juce::Label> ("versionLabel", TRANS (versionString));
     addAndMakeVisible (versionLabel.get());
-    versionLabel->setFont (juce::Font (kFont, 10.00f, juce::Font::plain).withExtraKerningFactor (kKerningFactor));
+    const auto opts = juce::FontOptions (kFont, 10.00f, juce::Font::plain).withKerningFactor (kKerningFactor);
+    versionLabel->setFont (juce::Font (opts));
     versionLabel->setJustificationType (juce::Justification::right);
     versionLabel->setEditable (false, false, false);
     versionLabel->setColour (juce::Label::textColourId,
