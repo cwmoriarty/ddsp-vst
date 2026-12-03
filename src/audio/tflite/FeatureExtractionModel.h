@@ -30,9 +30,13 @@ class FeatureExtractionModel : public ModelBase<juce::AudioBuffer<float>, AudioF
 {
 public:
     explicit FeatureExtractionModel (InferenceDelegate delegateMode = InferenceDelegate::Auto);
+    explicit FeatureExtractionModel (SharedModelResources resources,
+                                     InferenceDelegate delegateMode = InferenceDelegate::Auto);
+    static SharedModelResources createSharedResources (bool withWeightsCache);
     void call (const juce::AudioBuffer<float>& input, AudioFeatures& output) override;
 
 private:
+    void cacheOutputIndices();
     std::array<int, 4> outputTensorIndices { -1, -1, -1, -1 };
 };
 

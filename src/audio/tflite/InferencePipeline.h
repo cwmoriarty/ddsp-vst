@@ -84,6 +84,42 @@ private:
         bool morphWasActive = false;
     };
 
+    struct EffectChannelDsp
+    {
+        EffectChannelDsp()
+            : noiseSynthesizer (kNoiseAmpsSize, kModelHopSize),
+              harmonicSynthesizer (kHarmonicsSize, kModelHopSize, kModelSampleRate_Hz)
+        {
+        }
+
+        void reset()
+        {
+            if (model != nullptr)
+                model->reset();
+            if (morphModel != nullptr)
+                morphModel->reset();
+            noiseSynthesizer.reset();
+            harmonicSynthesizer.reset();
+            inputInterpolator.reset();
+            wasActive = false;
+            morphWasActive = false;
+        }
+
+        std::unique_ptr<FeatureExtractionModel> featureModel;
+        std::unique_ptr<PredictControlsModel> model;
+        std::unique_ptr<PredictControlsModel> morphModel;
+        NoiseSynthesizer noiseSynthesizer;
+        HarmonicSynthesizer harmonicSynthesizer;
+        juce::WindowedSincInterpolator inputInterpolator;
+        AudioFeatures features;
+        SynthesisControls synthesisInput;
+        SynthesisControls morphSynthesisInput;
+        bool wasActive = false;
+        bool morphWasActive = false;
+    };
+
+    static constexpr int kNumStereoChannels = 2;
+
     int userFrameSize = 0;
     int userHopSize = 0;
     double sampleRate = 0.0;
@@ -92,30 +128,42 @@ private:
     std::atomic<float> currentRMS = { 0.0f };
     std::atomic<bool> swappingModel = false;
     std::atomic<bool> swappingMorphModel = false;
+    std::atomic<bool> inputIsStereo = false;
     juce::SpinLock modelSwapLock;
 
     void renderSynthHop (float harmonicGain,
                          float noiseGain,
                          float morphAmount,
+                         float stereoSpread,
                          int pitchShift,
                          float inputPitch,
                          float inputGain);
     void renderEffectHop (float harmonicGain,
                           float noiseGain,
                           float morphAmount,
+                          float stereoWidth,
                           int pitchShift,
                           float inputPitch,
                           float inputGain);
+    void processEffectChannel (EffectChannelDsp& ch,
+                               const float* inputSamples,
+                               float* outputSamples,
+                               float harmonicGain,
+                               float noiseGain,
+                               float morphAmount,
+                               int pitchShift,
+                               float inputPitch,
+                               float inputGain);
 
     // Param state.
     juce::AudioProcessorValueTreeState& tree;
 
-    // DSP components.
-    juce::WindowedSincInterpolator inputInterpolator;
-    juce::WindowedSincInterpolator outputInterpolator;
+    // Output stereo interpolators.
+    std::array<juce::WindowedSincInterpolator, kNumStereoChannels> outputInterpolators;
 
     // Scratch buffers.
     juce::AudioBuffer<float> modelInputBuffer;
+    juce::AudioBuffer<float> effectMonoInputBuffer;
     juce::AudioBuffer<float> synthesisBuffer;
     juce::AudioBuffer<float> resampledModelInputBuffer;
     juce::AudioBuffer<float> resampledModelOutputBuffer;
@@ -124,28 +172,21 @@ private:
     AudioRingBuffer inputRingBuffer;
     AudioRingBuffer outputRingBuffer;
 
-    // TF models (Effect mode uses single model; Synth mode uses per-voice models with shared weights).
-    std::unique_ptr<FeatureExtractionModel> featureExtractionModel;
-    std::unique_ptr<PredictControlsModel> currentPredictControlsModel;
-    std::unique_ptr<PredictControlsModel> nextPredictControlsModel;
-    std::unique_ptr<PredictControlsModel> currentMorphModel;
-    std::unique_ptr<PredictControlsModel> nextMorphModel;
-    bool effectMorphWasActive = false;
+    // Effect mode per-channel models & DSP (2 channels sharing weights).
+    std::array<std::unique_ptr<EffectChannelDsp>, kNumStereoChannels> effectChannels;
+    std::array<std::unique_ptr<PredictControlsModel>, kNumStereoChannels> nextEffectModels;
+    std::array<std::unique_ptr<PredictControlsModel>, kNumStereoChannels> nextEffectMorphModels;
 
+    // Synth mode per-voice models & DSP (6 voices sharing weights).
     std::array<std::unique_ptr<SynthVoiceDsp>, kMaxSynthVoices> synthVoices;
     std::array<std::unique_ptr<PredictControlsModel>, kMaxSynthVoices> nextSynthModels;
     std::array<std::unique_ptr<PredictControlsModel>, kMaxSynthVoices> nextSynthMorphModels;
     std::array<VoiceControlFeatures, kMaxSynthVoices> voiceFeatures {};
 
-    // Effect mode synthesis.
-    NoiseSynthesizer noiseSynthesizer;
-    HarmonicSynthesizer harmonicSynthesizer;
-    AudioFeatures predictControlsInput;
-    SynthesisControls synthesisInput;
-    SynthesisControls morphSynthesisInput;
     juce::SmoothedValue<float> smoothedHarmonicGain { 1.0f };
     juce::SmoothedValue<float> smoothedNoiseGain { 1.0f };
     juce::SmoothedValue<float> smoothedMorph { 0.0f };
+    juce::SmoothedValue<float> smoothedStereo { 0.0f };
 
     // MIDI input.
     MidiInputProcessor midiInputProcessor;

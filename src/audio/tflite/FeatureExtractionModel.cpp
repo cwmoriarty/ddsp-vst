@@ -27,6 +27,23 @@ FeatureExtractionModel::FeatureExtractionModel (InferenceDelegate delegateMode)
                  kNumFeatureExtractionThreads,
                  delegateMode)
 {
+    cacheOutputIndices();
+}
+
+FeatureExtractionModel::FeatureExtractionModel (SharedModelResources resources, InferenceDelegate delegateMode)
+    : ModelBase (std::move (resources), kNumFeatureExtractionThreads, delegateMode)
+{
+    cacheOutputIndices();
+}
+
+SharedModelResources FeatureExtractionModel::createSharedResources (bool withWeightsCache)
+{
+    return SharedModelResources::create (
+        BinaryData::extract_features_micro_tflite, BinaryData::extract_features_micro_tfliteSize, withWeightsCache);
+}
+
+void FeatureExtractionModel::cacheOutputIndices()
+{
     if (interpreter != nullptr && interpreter->outputs().size() >= outputTensorIndices.size())
     {
         for (size_t i = 0; i < outputTensorIndices.size(); ++i)
