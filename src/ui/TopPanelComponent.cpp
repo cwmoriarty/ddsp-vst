@@ -49,6 +49,17 @@ TopPanelComponent::TopPanelComponent (DDSPAudioProcessor& p) : audioProcessor (p
     styleComboBox (*modelList, lookAndFeel);
     modelList->onChange = [this] { changeDDSPModel(); };
 
+    morphArrowLabel = std::make_unique<juce::Label> ("morphArrowLabel", "->");
+    addAndMakeVisible (morphArrowLabel.get());
+    morphArrowLabel->setJustificationType (juce::Justification::centred);
+    morphArrowLabel->setEditable (false, false, false);
+    morphArrowLabel->setColour (juce::Label::textColourId, juce::Colour (DDSPColourPalette::kLabelTextColour));
+
+    morphModelList = std::make_unique<juce::ComboBox> ("morphModelComboBox");
+    addAndMakeVisible (morphModelList.get());
+    styleComboBox (*morphModelList, lookAndFeel);
+    morphModelList->onChange = [this] { changeMorphModel(); };
+
     presetList = std::make_unique<juce::ComboBox> ("presetComboBox");
     addAndMakeVisible (presetList.get());
     styleComboBox (*presetList, lookAndFeel);
@@ -143,6 +154,8 @@ TopPanelComponent::~TopPanelComponent()
 {
     audioProcessor.removeChangeListener (this);
     modelList = nullptr;
+    morphArrowLabel = nullptr;
+    morphModelList = nullptr;
     presetList = nullptr;
     ddspLogo = nullptr;
     customModelsButton = nullptr;
@@ -212,13 +225,15 @@ void TopPanelComponent::paint (juce::Graphics& g)
 void TopPanelComponent::resized()
 {
     const int height = 24;
-    const int modelListWidth = 230;
+    const int modelListWidth = 166;
+    const int morphArrowWidth = 20;
+    const int morphModelListWidth = 152;
     const int presetListWidth = 200;
     const int iconWidth = height;
-    const int urlButtonWidth = 120;
+    const int urlButtonWidth = 112;
     const int presetActionWidth = 56;
     const float logoPadding = 22.0f;
-    const float margin = 6.0f;
+    const float margin = 5.0f;
 
     juce::Rectangle<int> localArea (getLocalBounds());
     auto cardArea = localArea.reduced (kPadding, kPadding / 2);
@@ -234,6 +249,16 @@ void TopPanelComponent::resized()
 
     fbModelRow.items.add (juce::FlexItem (*modelList)
                               .withWidth (modelListWidth)
+                              .withHeight (height)
+                              .withMargin (margin)
+                              .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbModelRow.items.add (juce::FlexItem (*morphArrowLabel)
+                              .withWidth (morphArrowWidth)
+                              .withHeight (height)
+                              .withMargin (juce::FlexItem::Margin (0, 1, 0, 1))
+                              .withAlignSelf (juce::FlexItem::AlignSelf::center));
+    fbModelRow.items.add (juce::FlexItem (*morphModelList)
+                              .withWidth (morphModelListWidth)
                               .withHeight (height)
                               .withMargin (margin)
                               .withAlignSelf (juce::FlexItem::AlignSelf::center));
@@ -320,12 +345,16 @@ void TopPanelComponent::syncFromProcessor()
     const auto numModels = audioProcessor.getModelLibrary().getModelList().size();
     if (numModels > 0)
     {
-        const int idx = juce::jlimit (0, static_cast<int> (numModels) - 1, audioProcessor.getCurrentModel());
+        const int maxIdx = static_cast<int> (numModels) - 1;
+        const int idx = juce::jlimit (0, maxIdx, audioProcessor.getCurrentModel());
+        const int morphIdx = juce::jlimit (0, maxIdx, audioProcessor.getMorphModel());
         modelList->setSelectedId (idx + 1, juce::dontSendNotification);
+        morphModelList->setSelectedId (morphIdx + 1, juce::dontSendNotification);
     }
     else
     {
         modelList->setTextWhenNothingSelected (TRANS ("No models found (open folder)"));
+        morphModelList->setTextWhenNothingSelected (TRANS ("(none)"));
     }
 
     auto& pm = audioProcessor.getPresetManager();
@@ -351,6 +380,13 @@ void TopPanelComponent::changeDDSPModel()
         audioProcessor.loadModel (selectedIdx);
         sendChangeMessage();
     }
+}
+
+void TopPanelComponent::changeMorphModel()
+{
+    const int selectedIdx = morphModelList->getSelectedId() - 1;
+    if (selectedIdx >= 0)
+        audioProcessor.loadMorphModel (selectedIdx);
 }
 
 void TopPanelComponent::changePreset()
@@ -413,6 +449,7 @@ void TopPanelComponent::refreshModels()
     if (numModels == 0)
     {
         modelList->setTextWhenNothingSelected (TRANS ("No models found (open folder)"));
+        morphModelList->setTextWhenNothingSelected (TRANS ("(none)"));
         return;
     }
 
@@ -426,16 +463,29 @@ void TopPanelComponent::refreshModels()
     {
         modelList->setSelectedId (currentIdx + 1, juce::dontSendNotification);
     }
+
+    const int morphIdx = audioProcessor.getMorphModel();
+    if (morphIdx < 0 || static_cast<size_t> (morphIdx) >= numModels)
+    {
+        morphModelList->setSelectedId (1);
+    }
+    else
+    {
+        morphModelList->setSelectedId (morphIdx + 1, juce::dontSendNotification);
+    }
 }
 
 void TopPanelComponent::fillComboBox()
 {
     modelList->clear (juce::dontSendNotification);
+    morphModelList->clear (juce::dontSendNotification);
     // Must start from 1.
     int comboBoxId = 1;
     for (auto& model : audioProcessor.getModelLibrary().getModelList())
     {
-        modelList->addItem (model.name, comboBoxId++);
+        modelList->addItem (model.name, comboBoxId);
+        morphModelList->addItem (model.name, comboBoxId);
+        ++comboBoxId;
     }
 }
 

@@ -48,6 +48,7 @@ public:
     void hiResTimerCallback() override;
 
     void loadModel (const ModelInfo& mi);
+    void loadMorphModel (const ModelInfo& mi);
 
     float getRMS() const;
     float getPitch() const;
@@ -65,16 +66,22 @@ private:
         {
             if (model != nullptr)
                 model->reset();
+            if (morphModel != nullptr)
+                morphModel->reset();
             noiseSynthesizer.reset();
             harmonicSynthesizer.reset();
             wasActive = false;
+            morphWasActive = false;
         }
 
         std::unique_ptr<PredictControlsModel> model;
+        std::unique_ptr<PredictControlsModel> morphModel;
         NoiseSynthesizer noiseSynthesizer;
         HarmonicSynthesizer harmonicSynthesizer;
         SynthesisControls synthesisInput;
+        SynthesisControls morphSynthesisInput;
         bool wasActive = false;
+        bool morphWasActive = false;
     };
 
     int userFrameSize = 0;
@@ -84,10 +91,21 @@ private:
     std::atomic<float> currentPitch = { 0.0f };
     std::atomic<float> currentRMS = { 0.0f };
     std::atomic<bool> swappingModel = false;
+    std::atomic<bool> swappingMorphModel = false;
     juce::SpinLock modelSwapLock;
 
-    void renderSynthHop (float harmonicGain, float noiseGain, int pitchShift, float inputPitch, float inputGain);
-    void renderEffectHop (float harmonicGain, float noiseGain, int pitchShift, float inputPitch, float inputGain);
+    void renderSynthHop (float harmonicGain,
+                         float noiseGain,
+                         float morphAmount,
+                         int pitchShift,
+                         float inputPitch,
+                         float inputGain);
+    void renderEffectHop (float harmonicGain,
+                          float noiseGain,
+                          float morphAmount,
+                          int pitchShift,
+                          float inputPitch,
+                          float inputGain);
 
     // Param state.
     juce::AudioProcessorValueTreeState& tree;
@@ -110,9 +128,13 @@ private:
     std::unique_ptr<FeatureExtractionModel> featureExtractionModel;
     std::unique_ptr<PredictControlsModel> currentPredictControlsModel;
     std::unique_ptr<PredictControlsModel> nextPredictControlsModel;
+    std::unique_ptr<PredictControlsModel> currentMorphModel;
+    std::unique_ptr<PredictControlsModel> nextMorphModel;
+    bool effectMorphWasActive = false;
 
     std::array<std::unique_ptr<SynthVoiceDsp>, kMaxSynthVoices> synthVoices;
     std::array<std::unique_ptr<PredictControlsModel>, kMaxSynthVoices> nextSynthModels;
+    std::array<std::unique_ptr<PredictControlsModel>, kMaxSynthVoices> nextSynthMorphModels;
     std::array<VoiceControlFeatures, kMaxSynthVoices> voiceFeatures {};
 
     // Effect mode synthesis.
@@ -120,8 +142,10 @@ private:
     HarmonicSynthesizer harmonicSynthesizer;
     AudioFeatures predictControlsInput;
     SynthesisControls synthesisInput;
+    SynthesisControls morphSynthesisInput;
     juce::SmoothedValue<float> smoothedHarmonicGain { 1.0f };
     juce::SmoothedValue<float> smoothedNoiseGain { 1.0f };
+    juce::SmoothedValue<float> smoothedMorph { 0.0f };
 
     // MIDI input.
     MidiInputProcessor midiInputProcessor;

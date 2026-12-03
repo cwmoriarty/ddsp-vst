@@ -65,9 +65,11 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     void loadModel (int modelIdx);
+    void loadMorphModel (int modelIdx);
 
     // Getters.
     int getCurrentModel() const;
+    int getMorphModel() const;
     float getRMS() const;
     float getPitch() const;
     float getPitchOffset() const;
@@ -80,7 +82,9 @@ public:
 private:
     bool singleThreaded = false;
     std::atomic<bool> modelLoaded { false };
+    std::atomic<bool> morphModelLoaded { false };
     std::atomic<int> currentModel { 0 };
+    std::atomic<int> morphModel { 1 };
 
     // Param state.
     juce::AudioProcessorValueTreeState tree;

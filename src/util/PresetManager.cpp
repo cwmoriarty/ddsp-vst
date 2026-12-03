@@ -26,11 +26,15 @@ static constexpr const char* kPresetFileExtension = ".ddsppreset";
 PresetManager::PresetManager (juce::AudioProcessorValueTreeState& valueTree,
                               ModelLibrary& modelLibrary,
                               ModelLoaderFn loadModelFn,
-                              CurrentModelFn getCurrentModelFn)
+                              CurrentModelFn getCurrentModelFn,
+                              ModelLoaderFn loadMorphModelFn,
+                              CurrentModelFn getMorphModelFn)
     : tree (valueTree),
       library (modelLibrary),
       loadModelCallback (std::move (loadModelFn)),
       currentModelCallback (std::move (getCurrentModelFn)),
+      loadMorphModelCallback (std::move (loadMorphModelFn)),
+      currentMorphModelCallback (std::move (getMorphModelFn)),
       userPresetDirectory (resolveDefaultPresetDirectory())
 {
     refreshPresets();
@@ -80,12 +84,14 @@ juce::File PresetManager::getUserPresetDirectory() const { return userPresetDire
 
 static PresetInfo makeFactoryPreset (const juce::String& name,
                                      const juce::String& modelName,
-                                     std::vector<std::pair<juce::String, float>> params)
+                                     std::vector<std::pair<juce::String, float>> params,
+                                     const juce::String& morphModelName = {})
 {
     PresetInfo info;
     info.name = name;
     info.isFactory = true;
     info.modelName = modelName;
+    info.morphModelName = morphModelName;
     info.factoryParams = std::move (params);
     return info;
 }
@@ -127,6 +133,11 @@ void PresetManager::addFactoryPresets()
                                             { "NoiseGain", 0.75f },
                                             { "ReverbSize", 0.85f },
                                             { "ReverbWet", 0.55f } }));
+    presets.push_back (makeFactoryPreset (
+        "Flute-Violin Morph",
+        "Flute",
+        { { "Voices", 4.0f }, { "Morph", 50.0f }, { "Attack", 0.2f }, { "Release", 1.1f }, { "ReverbWet", 0.3f } },
+        "Violin"));
 #else
     presets.push_back (makeFactoryPreset ("Init Flute", "Flute", {}));
     presets.push_back (makeFactoryPreset (
@@ -145,6 +156,11 @@ void PresetManager::addFactoryPresets()
         "Ethereal Vowels",
         "Vowels",
         { { "DryWet", 65.0f }, { "NoiseGain", 0.7f }, { "ReverbSize", 0.85f }, { "ReverbWet", 0.55f } }));
+    presets.push_back (makeFactoryPreset (
+        "Flute-Violin Morph",
+        "Flute",
+        { { "Morph", 50.0f }, { "DryWet", 90.0f }, { "ReverbSize", 0.5f }, { "ReverbWet", 0.25f } },
+        "Violin"));
 #endif
 }
 
@@ -169,7 +185,8 @@ void PresetManager::scanUserPresets()
 
         const auto name = xml->getStringAttribute ("name", file.getFileNameWithoutExtension());
         const auto modelName = xml->getStringAttribute ("modelName");
-        presets.push_back ({ name, false, file, modelName, {} });
+        const auto morphModelName = xml->getStringAttribute ("morphModelName");
+        presets.push_back ({ name, false, file, modelName, morphModelName, {} });
     }
 }
 
@@ -256,6 +273,13 @@ bool PresetManager::loadPreset (int index)
                 loadModelCallback (modelIdx);
         }
 
+        if (loadMorphModelCallback != nullptr && preset.morphModelName.isNotEmpty())
+        {
+            const int morphIdx = library.getModelIdxByName (preset.morphModelName);
+            if (morphIdx >= 0)
+                loadMorphModelCallback (morphIdx);
+        }
+
         currentPresetIndex = index;
         return true;
     }
@@ -270,29 +294,35 @@ bool PresetManager::loadPreset (int index)
         tree.replaceState (juce::ValueTree::fromXml (*paramsXml));
     }
 
-    if (loadModelCallback != nullptr)
+    auto resolveModelFromXml = [this, &xml] (const char* timestampAttr, const char* nameAttr) -> int
     {
-        const auto modelTimestamp = xml->getStringAttribute ("modelTimestamp");
-        const auto modelName = xml->getStringAttribute ("modelName");
-        int modelIdx = -1;
-
+        const auto modelTimestamp = xml->getStringAttribute (timestampAttr);
+        const auto modelName = xml->getStringAttribute (nameAttr);
         if (modelTimestamp.isNotEmpty())
         {
             for (size_t i = 0; i < library.getModelList().size(); ++i)
             {
                 if (library.getModelList()[i].timestamp == modelTimestamp)
-                {
-                    modelIdx = static_cast<int> (i);
-                    break;
-                }
+                    return static_cast<int> (i);
             }
         }
+        if (modelName.isNotEmpty())
+            return library.getModelIdxByName (modelName);
+        return -1;
+    };
 
-        if (modelIdx < 0 && modelName.isNotEmpty())
-            modelIdx = library.getModelIdxByName (modelName);
-
+    if (loadModelCallback != nullptr)
+    {
+        const int modelIdx = resolveModelFromXml ("modelTimestamp", "modelName");
         if (modelIdx >= 0)
             loadModelCallback (modelIdx);
+    }
+
+    if (loadMorphModelCallback != nullptr)
+    {
+        const int morphIdx = resolveModelFromXml ("morphModelTimestamp", "morphModelName");
+        if (morphIdx >= 0)
+            loadMorphModelCallback (morphIdx);
     }
 
     currentPresetIndex = index;
@@ -342,6 +372,17 @@ bool PresetManager::saveUserPreset (const juce::String& name)
         {
             root.setAttribute ("modelName", models[static_cast<size_t> (modelIdx)].name);
             root.setAttribute ("modelTimestamp", models[static_cast<size_t> (modelIdx)].timestamp);
+        }
+    }
+
+    if (currentMorphModelCallback != nullptr)
+    {
+        const int morphIdx = currentMorphModelCallback();
+        const auto& models = library.getModelList();
+        if (morphIdx >= 0 && static_cast<size_t> (morphIdx) < models.size())
+        {
+            root.setAttribute ("morphModelName", models[static_cast<size_t> (morphIdx)].name);
+            root.setAttribute ("morphModelTimestamp", models[static_cast<size_t> (morphIdx)].timestamp);
         }
     }
 

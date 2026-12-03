@@ -43,6 +43,7 @@ private:
     void refreshModels();
     void fillComboBox();
     void changeDDSPModel();
+    void changeMorphModel();
     void fillPresetComboBox();
     void syncFromProcessor();
     void changePreset();
@@ -50,6 +51,8 @@ private:
     void deleteCurrentPreset();
 
     std::unique_ptr<juce::ComboBox> modelList;
+    std::unique_ptr<juce::Label> morphArrowLabel;
+    std::unique_ptr<juce::ComboBox> morphModelList;
     std::unique_ptr<juce::ComboBox> presetList;
     std::unique_ptr<juce::Drawable> ddspLogo;
     std::unique_ptr<juce::Label> versionLabel;

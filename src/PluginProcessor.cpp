@@ -40,8 +40,12 @@ DDSPAudioProcessor::DDSPAudioProcessor (bool st)
           tree,
           modelLibrary,
           [this] (int modelIdx) { loadModel (modelIdx); },
-          [this] { return getCurrentModel(); })
+          [this] { return getCurrentModel(); },
+          [this] (int modelIdx) { loadMorphModel (modelIdx); },
+          [this] { return getMorphModel(); })
 {
+    if (modelLibrary.getModelList().size() < 2)
+        morphModel.store (0);
     ddspPipeline.reset();
 }
 
@@ -144,10 +148,14 @@ void DDSPAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     ddspPipeline.prepareToPlay (sampleRate, samplesPerBlock);
 
-    // Always ensure the active model is loaded, including on fresh offline freeze/bounce instances.
+    // Always ensure the active model (and morph target model) are loaded.
     if (! modelLoaded.load() || ! isNonRealtime())
     {
         loadModel (currentModel.load());
+    }
+    if (! morphModelLoaded.load() || ! isNonRealtime())
+    {
+        loadMorphModel (morphModel.load());
     }
 
     if (isNonRealtime())
@@ -358,9 +366,11 @@ void DDSPAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
     parentXML.addChildElement (xml.release());
 
-    // Add model timestamp and preset name to XML.
+    // Add model timestamps and preset name to XML.
     juce::XmlElement* modelTimestamp = parentXML.createNewChildElement ("modelTimestamp");
     modelTimestamp->setAttribute ("timestamp", modelLibrary.getModelTimestamp (currentModel.load()));
+    juce::XmlElement* morphModelTimestamp = parentXML.createNewChildElement ("morphModelTimestamp");
+    morphModelTimestamp->setAttribute ("timestamp", modelLibrary.getModelTimestamp (morphModel.load()));
     juce::XmlElement* presetXml = parentXML.createNewChildElement ("presetState");
     presetXml->setAttribute ("name", presetManager.getCurrentPresetName());
     DBG ("Parameter count: " + juce::String (parentXML.getNumChildElements()));
@@ -380,6 +390,7 @@ void DDSPAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     juce::XmlElement* paramsXML = xmlState->getChildByName (tree.state.getType());
     juce::XmlElement* modelTimestampXML = xmlState->getChildByName ("modelTimestamp");
+    juce::XmlElement* morphTimestampXML = xmlState->getChildByName ("morphModelTimestamp");
     juce::XmlElement* presetXML = xmlState->getChildByName ("presetState");
 
     DBG ("Parameter count: " + juce::String (xmlState->getNumChildElements()));
@@ -400,6 +411,13 @@ void DDSPAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
         auto currentModelTimestamp = modelTimestampXML->getStringAttribute ("timestamp");
         const int modelIdx = modelLibrary.getModelIdx (currentModelTimestamp);
         loadModel (modelIdx);
+    }
+
+    if (morphTimestampXML != nullptr)
+    {
+        auto morphTs = morphTimestampXML->getStringAttribute ("timestamp");
+        const int morphIdx = modelLibrary.getModelIdx (morphTs);
+        loadMorphModel (morphIdx);
     }
 
     if (presetXML != nullptr)
@@ -430,9 +448,26 @@ void DDSPAudioProcessor::loadModel (int modelIdx)
     sendChangeMessage();
 }
 
+void DDSPAudioProcessor::loadMorphModel (int modelIdx)
+{
+    const auto& models = modelLibrary.getModelList();
+    if (modelIdx < 0 || static_cast<size_t> (modelIdx) >= models.size())
+        return;
+
+    if (morphModelLoaded.load() && morphModel.load() == modelIdx)
+        return;
+
+    ddspPipeline.loadMorphModel (models[static_cast<size_t> (modelIdx)]);
+    morphModel.store (modelIdx);
+    morphModelLoaded.store (true);
+    sendChangeMessage();
+}
+
 // ----------------------------------------- GETTER METHODS ----------------------------------------
 
 int DDSPAudioProcessor::getCurrentModel() const { return currentModel.load(); }
+
+int DDSPAudioProcessor::getMorphModel() const { return morphModel.load(); }
 
 float DDSPAudioProcessor::getRMS() const { return ddspPipeline.getRMS(); }
 
