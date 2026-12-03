@@ -245,14 +245,7 @@ void DDSPAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }
 #endif
 
-    // Mono mixdown.
-    if (numChannels > 1)
-    {
-        buffer.applyGain (0.5f);
-        buffer.addFrom (0, 0, buffer, 1, 0, numSamples);
-    }
-
-    // Enqueue input.
+    // Enqueue input (stereo preserved for dual-mono stereo processing).
     ddspPipeline.processBlock (buffer, midiMessages);
     buffer.clear();
 
@@ -267,12 +260,6 @@ void DDSPAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }
 
     ddspPipeline.getNextBlock (buffer);
-
-    // Convert to stereo.
-    if (numChannels > 1)
-    {
-        buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
-    }
 
     // Post-processing: smoothed output gain, reverb, delay-compensated dry/wet mix, and safety limiter.
     {

@@ -371,3 +371,48 @@ TEST (SynthMorphTest, DualModelMorphProducesFiniteBlendedAudio)
     EXPECT_LE (peakOutput, 0.99f);
     processor.releaseResources();
 }
+
+TEST (SynthStereoSpreadTest, PolyphonicSpreadSeparatesLeftAndRightChannels)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 512;
+
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    auto runChordWithSpread = [&] (float spreadPercent)
+    {
+        DDSPAudioProcessor proc (/*singleThreaded=*/true);
+        auto* spreadParam = proc.getValueTree().getParameter ("StereoSpread");
+        EXPECT_NE (spreadParam, nullptr);
+        if (spreadParam != nullptr)
+            spreadParam->setValueNotifyingHost (spreadParam->convertTo0to1 (spreadPercent));
+
+        proc.prepareToPlay (sampleRate, blockSize);
+        juce::AudioBuffer<float> buf (2, blockSize);
+        juce::MidiBuffer midi;
+        double stereoDiff = 0.0;
+
+        for (int b = 0; b < 16; ++b)
+        {
+            buf.clear();
+            midi.clear();
+            if (b == 0)
+            {
+                // Slot 0 (pan left) = C4, Slot 1 (pan right) = G4.
+                midi.addEvent (juce::MidiMessage::noteOn (1, 60, 0.9f), 0);
+                midi.addEvent (juce::MidiMessage::noteOn (1, 67, 0.9f), 0);
+            }
+            proc.processBlock (buf, midi);
+            if (b >= 4)
+            {
+                for (int i = 0; i < blockSize; ++i)
+                    stereoDiff += std::abs (buf.getSample (0, i) - buf.getSample (1, i));
+            }
+        }
+        proc.releaseResources();
+        return stereoDiff;
+    };
+
+    EXPECT_NEAR (runChordWithSpread (0.0f), 0.0, 1e-3);
+    EXPECT_GT (runChordWithSpread (100.0f), 5.0);
+}

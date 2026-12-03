@@ -31,7 +31,8 @@ ParamGroupList getSliderParamsInfo()
           { { "Voices", "Voices", 1.0f, 6.0f, 4.0f, 1.0f, true, 0, "" },
             { "Glide", "Glide", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "s" },
             { "MPE", "MPE", 0.0f, 1.0f, 0.0f, 1.0f, true, 0, "", true },
-            { "BendRange", "Bend Range", 1.0f, 48.0f, 2.0f, 1.0f, true, 0, "st" } } },
+            { "BendRange", "Bend Range", 1.0f, 48.0f, 2.0f, 1.0f, true, 0, "st" },
+            { "StereoSpread", "Spread", 0.0f, 100.0f, 35.0f, 1.0f, true, 0, "%" } } },
         { "Envelope",
           { { "Attack", "Attack", 0.1f, 3.0f, 0.1f, 0.01f, false, 2, "s" },
             { "Decay", "Decay", 0.1f, 3.0f, 0.1f, 0.01f, false, 2, "s" },
@@ -52,7 +53,8 @@ ParamGroupList getSliderParamsInfo()
         { "Effects",
           { { "ReverbSize", "Reverb Size", 0.0f, 1.0f, 0.4f, 0.01f, false, 2, "" },
             { "ReverbDamping", "Reverb Damp", 0.0f, 1.0f, 0.1f, 0.01f, false, 2, "" },
-            { "ReverbWet", "Reverb Wet", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "" } } }
+            { "ReverbWet", "Reverb Wet", 0.0f, 1.0f, 0.0f, 0.01f, false, 2, "" },
+            { "StereoWidth", "Width", 0.0f, 100.0f, 0.0f, 1.0f, true, 0, "%" } } }
 #endif
     };
     return ret;

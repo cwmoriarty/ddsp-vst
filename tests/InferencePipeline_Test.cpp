@@ -649,3 +649,46 @@ TEST (ModelMorphTest, MorphBlendsDistinctModelsAndPersistsState)
     EXPECT_EQ (proc.getMorphModel(), 1);
     proc.releaseResources();
 }
+
+TEST (StereoWidthTest, DualMonoEffectPreservesStereoDifferenceAtFullWidth)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 512;
+
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    auto runWithWidth = [&] (float widthPercent)
+    {
+        DDSPAudioProcessor proc (/*singleThreaded=*/true);
+        auto* widthParam = proc.getValueTree().getParameter ("StereoWidth");
+        EXPECT_NE (widthParam, nullptr);
+        if (widthParam != nullptr)
+            widthParam->setValueNotifyingHost (widthParam->convertTo0to1 (widthPercent));
+
+        proc.prepareToPlay (sampleRate, blockSize);
+        juce::MidiBuffer midi;
+        double stereoDiff = 0.0;
+        for (int b = 0; b < 20; ++b)
+        {
+            juce::AudioBuffer<float> buf (2, blockSize);
+            for (int i = 0; i < blockSize; ++i)
+            {
+                const float t = static_cast<float> (b * blockSize + i) / static_cast<float> (sampleRate);
+                // Distinct frequencies on L (261.6 Hz C4) and R (523.25 Hz C5).
+                buf.setSample (0, i, 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 261.63f * t));
+                buf.setSample (1, i, 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 523.25f * t));
+            }
+            proc.processBlock (buf, midi);
+            if (b >= 8)
+            {
+                for (int i = 0; i < blockSize; ++i)
+                    stereoDiff += std::abs (buf.getSample (0, i) - buf.getSample (1, i));
+            }
+        }
+        proc.releaseResources();
+        return stereoDiff;
+    };
+
+    EXPECT_NEAR (runWithWidth (0.0f), 0.0, 1e-3);
+    EXPECT_GT (runWithWidth (100.0f), 5.0);
+}
