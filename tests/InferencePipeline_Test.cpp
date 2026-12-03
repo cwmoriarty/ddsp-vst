@@ -565,10 +565,87 @@ TEST (PresetManagerTest, FactoryAndUserPresetsRoundTripAndOrderedTabs)
     ASSERT_TRUE (pm.deleteUserPreset (userIdx));
     EXPECT_EQ (static_cast<int> (pm.getPresets().size()), factoryCount);
 
-    // Open and resize editor with Preset bar and responsive 5-knob Controls panel.
+    // Open and resize editor with Preset bar and responsive Controls panel.
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
     ASSERT_NE (editor, nullptr);
     editor->setSize (656, 704);
     editor->setSize (900, 740);
     processor.releaseResources();
+}
+
+TEST (ModelMorphTest, MorphBlendsDistinctModelsAndPersistsState)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 512;
+
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    auto renderWithMorph = [&] (float morphPercent)
+    {
+        DDSPAudioProcessor proc (/*singleThreaded=*/true);
+        proc.loadModel (0); // Flute
+        proc.loadMorphModel (2); // Trumpet
+        auto* morphParam = proc.getValueTree().getParameter ("Morph");
+        EXPECT_NE (morphParam, nullptr);
+        if (morphParam != nullptr)
+            morphParam->setValueNotifyingHost (morphParam->convertTo0to1 (morphPercent));
+
+        proc.prepareToPlay (sampleRate, blockSize);
+        std::vector<float> out;
+        out.reserve (blockSize * 20);
+        juce::MidiBuffer midi;
+        for (int b = 0; b < 20; ++b)
+        {
+            juce::AudioBuffer<float> buf (2, blockSize);
+            for (int i = 0; i < blockSize; ++i)
+            {
+                const float t = static_cast<float> (b * blockSize + i) / static_cast<float> (sampleRate);
+                const float s = 0.4f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * t);
+                buf.setSample (0, i, s);
+                buf.setSample (1, i, s);
+            }
+            proc.processBlock (buf, midi);
+            for (int i = 0; i < blockSize; ++i)
+            {
+                EXPECT_TRUE (std::isfinite (buf.getSample (0, i)));
+                out.push_back (buf.getSample (0, i));
+            }
+        }
+        proc.releaseResources();
+        return out;
+    };
+
+    const auto out0 = renderWithMorph (0.0f);
+    const auto out50 = renderWithMorph (50.0f);
+    const auto out100 = renderWithMorph (100.0f);
+
+    double diff0vs50 = 0.0;
+    double diff50vs100 = 0.0;
+    for (size_t i = 3072; i < out0.size(); ++i)
+    {
+        diff0vs50 += std::abs (out0[i] - out50[i]);
+        diff50vs100 += std::abs (out50[i] - out100[i]);
+    }
+    EXPECT_GT (diff0vs50, 1.0);
+    EXPECT_GT (diff50vs100, 1.0);
+
+    // Verify morphModel persists across state save/restore and factory morph preset loads cleanly.
+    DDSPAudioProcessor proc (/*singleThreaded=*/true);
+    proc.prepareToPlay (sampleRate, blockSize);
+    proc.loadModel (0);
+    proc.loadMorphModel (3); // Saxophone
+    juce::MemoryBlock state;
+    proc.getStateInformation (state);
+
+    proc.loadMorphModel (1);
+    EXPECT_EQ (proc.getMorphModel(), 1);
+    proc.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    EXPECT_EQ (proc.getMorphModel(), 3);
+
+    proc.setCurrentProgram (6); // Flute-Violin Morph
+    EXPECT_EQ (proc.getProgramName (6), juce::String ("Flute-Violin Morph"));
+    EXPECT_NEAR (proc.getValueTree().getRawParameterValue ("Morph")->load(), 50.0f, 1e-3f);
+    EXPECT_EQ (proc.getCurrentModel(), 0);
+    EXPECT_EQ (proc.getMorphModel(), 1);
+    proc.releaseResources();
 }

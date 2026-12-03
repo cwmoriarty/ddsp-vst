@@ -33,6 +33,7 @@ struct PresetInfo
     bool isFactory = false;
     juce::File file;
     juce::String modelName;
+    juce::String morphModelName;
     std::vector<std::pair<juce::String, float>> factoryParams;
 };
 
@@ -45,7 +46,9 @@ public:
     PresetManager (juce::AudioProcessorValueTreeState& valueTree,
                    ModelLibrary& modelLibrary,
                    ModelLoaderFn loadModelFn,
-                   CurrentModelFn getCurrentModelFn);
+                   CurrentModelFn getCurrentModelFn,
+                   ModelLoaderFn loadMorphModelFn = {},
+                   CurrentModelFn getMorphModelFn = {});
 
     void refreshPresets();
     void setUserPresetDirectory (const juce::File& dir);
@@ -76,6 +79,8 @@ private:
     ModelLibrary& library;
     ModelLoaderFn loadModelCallback;
     CurrentModelFn currentModelCallback;
+    ModelLoaderFn loadMorphModelCallback;
+    CurrentModelFn currentMorphModelCallback;
 
     juce::File userPresetDirectory;
     std::vector<PresetInfo> presets;

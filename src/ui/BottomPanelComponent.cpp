@@ -84,7 +84,7 @@ void BottomPanelComponent::resized()
     for (const auto& [groupName, sliders] : sliderGroups)
     {
         const float count = static_cast<float> (std::max<size_t> (1, sliders.size()));
-        const float sliderSize = juce::jlimit (96.0f, 128.0f, std::min (availableWidth / count, availableHeight));
+        const float sliderSize = juce::jlimit (88.0f, 128.0f, std::min (availableWidth / count, availableHeight));
 
         juce::FlexBox knobBox;
         knobBox.flexWrap = juce::FlexBox::Wrap::noWrap;

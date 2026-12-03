@@ -326,3 +326,48 @@ TEST (SynthPresetAndUiTest, VoiceTabAndMpeFactoryPreset)
     editor->setSize (656, 704);
     processor.releaseResources();
 }
+
+TEST (SynthMorphTest, DualModelMorphProducesFiniteBlendedAudio)
+{
+    constexpr double sampleRate = 48000.0;
+    constexpr int blockSize = 512;
+
+    juce::ScopedJuceInitialiser_GUI juce_framework;
+
+    DDSPAudioProcessor processor (/*singleThreaded=*/true);
+    processor.prepareToPlay (sampleRate, blockSize);
+    processor.setCurrentProgram (6); // Flute-Violin Morph (50%)
+    EXPECT_EQ (processor.getProgramName (6), juce::String ("Flute-Violin Morph"));
+    EXPECT_NEAR (processor.getValueTree().getRawParameterValue ("Morph")->load(), 50.0f, 1e-3f);
+    EXPECT_EQ (processor.getCurrentModel(), 0);
+    EXPECT_EQ (processor.getMorphModel(), 1);
+
+    juce::AudioBuffer<float> buffer (2, blockSize);
+    juce::MidiBuffer midiBuffer;
+    float peakOutput = 0.0f;
+
+    for (int block = 0; block < 16; ++block)
+    {
+        buffer.clear();
+        midiBuffer.clear();
+        if (block == 0)
+        {
+            midiBuffer.addEvent (juce::MidiMessage::noteOn (1, 64, 0.9f), 0);
+            midiBuffer.addEvent (juce::MidiMessage::noteOn (1, 69, 0.9f), 0);
+        }
+        processor.processBlock (buffer, midiBuffer);
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        {
+            const float* ptr = buffer.getReadPointer (ch);
+            for (int i = 0; i < blockSize; ++i)
+            {
+                ASSERT_TRUE (std::isfinite (ptr[i]));
+                peakOutput = std::max (peakOutput, std::abs (ptr[i]));
+            }
+        }
+    }
+
+    EXPECT_GT (peakOutput, 0.01f);
+    EXPECT_LE (peakOutput, 0.99f);
+    processor.releaseResources();
+}

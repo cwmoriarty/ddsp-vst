@@ -17,10 +17,25 @@ limitations under the License.
 #include "audio/tflite/InferencePipeline.h"
 #include "util/InputUtils.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ddsp
 {
+
+static void blendSynthesisControls (SynthesisControls& dst, const SynthesisControls& other, float morph)
+{
+    const float inv = 1.0f - morph;
+    dst.amplitude = inv * dst.amplitude + morph * other.amplitude;
+
+    const size_t numHarmonics = std::min (dst.harmonics.size(), other.harmonics.size());
+    for (size_t i = 0; i < numHarmonics; ++i)
+        dst.harmonics[i] = inv * dst.harmonics[i] + morph * other.harmonics[i];
+
+    const size_t numNoise = std::min (dst.noiseAmps.size(), other.noiseAmps.size());
+    for (size_t i = 0; i < numNoise; ++i)
+        dst.noiseAmps[i] = inv * dst.noiseAmps[i] + morph * other.noiseAmps[i];
+}
 
 InferencePipeline::InferencePipeline (juce::AudioProcessorValueTreeState& t)
     : tree (t),
@@ -44,8 +59,6 @@ void InferencePipeline::prepareToPlay (double sr, int samplesPerBlock)
     juce::ignoreUnused (samplesPerBlock);
     sampleRate = sr;
 
-    // Calculate the hopsize and framesize of the model at the
-    // user's sample rate in order to load the holding input buffer.
     // Synth mode does not run pitch extraction and only needs one hop (20 ms) of lookahead.
     const int modelFrameSize = JucePlugin_IsSynth ? kSynthFrameSize : kModelFrameSize;
     userFrameSize = static_cast<int> (ceil (sampleRate * modelFrameSize / kModelSampleRate_Hz));
@@ -69,6 +82,11 @@ void InferencePipeline::prepareToPlay (double sr, int samplesPerBlock)
     smoothedHarmonicGain.setCurrentAndTargetValue (tree.getRawParameterValue ("HarmonicGain")->load());
     smoothedNoiseGain.reset (modelHopRate_Hz, 0.06);
     smoothedNoiseGain.setCurrentAndTargetValue (tree.getRawParameterValue ("NoiseGain")->load());
+    smoothedMorph.reset (modelHopRate_Hz, 0.06);
+    if (auto* morphParam = tree.getRawParameterValue ("Morph"))
+        smoothedMorph.setCurrentAndTargetValue (juce::jlimit (0.0f, 1.0f, morphParam->load() / 100.0f));
+    else
+        smoothedMorph.setCurrentAndTargetValue (0.0f);
 
     reset();
 }
@@ -77,6 +95,9 @@ void InferencePipeline::reset()
 {
     if (currentPredictControlsModel)
         currentPredictControlsModel->reset();
+    if (currentMorphModel)
+        currentMorphModel->reset();
+    effectMorphWasActive = false;
 
     for (auto& voice : synthVoices)
     {
@@ -145,6 +166,7 @@ void InferencePipeline::getNextBlock (juce::AudioBuffer<float>& bufferToFill)
 
 void InferencePipeline::renderSynthHop (float harmonicGain,
                                         float noiseGain,
+                                        float morphAmount,
                                         int pitchShift,
                                         float inputPitch,
                                         float inputGain)
@@ -192,7 +214,31 @@ void InferencePipeline::renderSynthHop (float harmonicGain,
         input.f0_norm -= inputPitch;
         input.loudness_norm -= inputGain;
 
-        voiceDsp.model->call (input, voiceDsp.synthesisInput);
+        const bool useMorph = (morphAmount > 1e-4f && voiceDsp.morphModel != nullptr);
+        if (useMorph && morphAmount >= 1.0f - 1e-4f)
+        {
+            if (! voiceDsp.morphWasActive)
+                voiceDsp.morphModel->reset();
+            voiceDsp.morphWasActive = true;
+            voiceDsp.morphModel->call (input, voiceDsp.synthesisInput);
+        }
+        else
+        {
+            voiceDsp.model->call (input, voiceDsp.synthesisInput);
+            if (useMorph)
+            {
+                if (! voiceDsp.morphWasActive)
+                    voiceDsp.morphModel->reset();
+                voiceDsp.morphWasActive = true;
+                voiceDsp.morphModel->call (input, voiceDsp.morphSynthesisInput);
+                blendSynthesisControls (voiceDsp.synthesisInput, voiceDsp.morphSynthesisInput, morphAmount);
+            }
+            else if (voiceDsp.morphWasActive && voiceDsp.morphModel != nullptr)
+            {
+                voiceDsp.morphModel->reset();
+                voiceDsp.morphWasActive = false;
+            }
+        }
 
         // MPE CC74 slide tilts harmonic vs noise balance per voice.
         const float timbreHarmonicScale = juce::jlimit (0.1f, 1.5f, 1.0f + 0.35f * vf.timbreOffset);
@@ -220,6 +266,7 @@ void InferencePipeline::renderSynthHop (float harmonicGain,
 
 void InferencePipeline::renderEffectHop (float harmonicGain,
                                          float noiseGain,
+                                         float morphAmount,
                                          int pitchShift,
                                          float inputPitch,
                                          float inputGain)
@@ -246,7 +293,31 @@ void InferencePipeline::renderEffectHop (float harmonicGain,
     predictControlsInput.f0_norm -= inputPitch;
     predictControlsInput.loudness_norm -= inputGain;
 
-    currentPredictControlsModel->call (predictControlsInput, synthesisInput);
+    const bool useMorph = (morphAmount > 1e-4f && currentMorphModel != nullptr);
+    if (useMorph && morphAmount >= 1.0f - 1e-4f)
+    {
+        if (! effectMorphWasActive)
+            currentMorphModel->reset();
+        effectMorphWasActive = true;
+        currentMorphModel->call (predictControlsInput, synthesisInput);
+    }
+    else
+    {
+        currentPredictControlsModel->call (predictControlsInput, synthesisInput);
+        if (useMorph)
+        {
+            if (! effectMorphWasActive)
+                currentMorphModel->reset();
+            effectMorphWasActive = true;
+            currentMorphModel->call (predictControlsInput, morphSynthesisInput);
+            blendSynthesisControls (synthesisInput, morphSynthesisInput, morphAmount);
+        }
+        else if (effectMorphWasActive && currentMorphModel != nullptr)
+        {
+            currentMorphModel->reset();
+            effectMorphWasActive = false;
+        }
+    }
 
     synthesisInput.amplitude *= harmonicGain;
     juce::FloatVectorOperations::multiply (
@@ -282,6 +353,28 @@ void InferencePipeline::render()
         swappingModel.store (false);
     }
 
+    if (swappingMorphModel.load())
+    {
+        const juce::SpinLock::ScopedLockType lock (modelSwapLock);
+#if JucePlugin_IsSynth
+        for (size_t v = 0; v < synthVoices.size(); ++v)
+        {
+            if (nextSynthMorphModels[v] != nullptr)
+            {
+                synthVoices[v]->morphModel = std::move (nextSynthMorphModels[v]);
+                synthVoices[v]->morphWasActive = false;
+            }
+        }
+#else
+        if (nextMorphModel != nullptr)
+        {
+            currentMorphModel = std::move (nextMorphModel);
+            effectMorphWasActive = false;
+        }
+#endif
+        swappingMorphModel.store (false);
+    }
+
 #if JucePlugin_IsSynth
     if (synthVoices[0] == nullptr || synthVoices[0]->model == nullptr)
         return;
@@ -294,16 +387,22 @@ void InferencePipeline::render()
     {
         smoothedHarmonicGain.setTargetValue (tree.getRawParameterValue ("HarmonicGain")->load());
         smoothedNoiseGain.setTargetValue (tree.getRawParameterValue ("NoiseGain")->load());
+        float targetMorph = 0.0f;
+        if (auto* morphParam = tree.getRawParameterValue ("Morph"))
+            targetMorph = juce::jlimit (0.0f, 1.0f, morphParam->load() / 100.0f);
+        smoothedMorph.setTargetValue (targetMorph);
+
         const float harmonicGain = smoothedHarmonicGain.getNextValue();
         const float noiseGain = smoothedNoiseGain.getNextValue();
+        const float morphAmount = smoothedMorph.getNextValue();
         const int pitchShift = juce::roundToInt (tree.getRawParameterValue ("PitchShift")->load());
         const float inputPitch = tree.getRawParameterValue ("InputPitch")->load();
         const float inputGain = tree.getRawParameterValue ("InputGain")->load();
 
 #if JucePlugin_IsSynth
-        renderSynthHop (harmonicGain, noiseGain, pitchShift, inputPitch, inputGain);
+        renderSynthHop (harmonicGain, noiseGain, morphAmount, pitchShift, inputPitch, inputGain);
 #else
-        renderEffectHop (harmonicGain, noiseGain, pitchShift, inputPitch, inputGain);
+        renderEffectHop (harmonicGain, noiseGain, morphAmount, pitchShift, inputPitch, inputGain);
 #endif
 
         outputInterpolator.process (kModelSampleRate_Hz / sampleRate,
@@ -333,6 +432,25 @@ void InferencePipeline::loadModel (const ModelInfo& mi)
     const juce::SpinLock::ScopedLockType lock (modelSwapLock);
     nextPredictControlsModel = std::move (newModel);
     swappingModel.store (true);
+#endif
+}
+
+void InferencePipeline::loadMorphModel (const ModelInfo& mi)
+{
+#if JucePlugin_IsSynth
+    auto sharedResources = PredictControlsModel::createSharedResources (mi, true);
+    std::array<std::unique_ptr<PredictControlsModel>, kMaxSynthVoices> newModels;
+    for (auto& modelSlot : newModels)
+        modelSlot = std::make_unique<PredictControlsModel> (sharedResources);
+
+    const juce::SpinLock::ScopedLockType lock (modelSwapLock);
+    nextSynthMorphModels = std::move (newModels);
+    swappingMorphModel.store (true);
+#else
+    auto newModel = std::make_unique<PredictControlsModel> (mi);
+    const juce::SpinLock::ScopedLockType lock (modelSwapLock);
+    nextMorphModel = std::move (newModel);
+    swappingMorphModel.store (true);
 #endif
 }
 
