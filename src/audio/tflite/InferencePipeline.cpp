@@ -390,10 +390,9 @@ void InferencePipeline::renderEffectHop (const EffectHopParams& params)
             outR[i] = mid - side;
         }
 
-        const auto& dominant =
-            (effectChannels[1]->features.loudness_norm > effectChannels[0]->features.loudness_norm)
-                ? effectChannels[1]->features
-                : effectChannels[0]->features;
+        const auto& f0 = effectChannels[0]->features;
+        const auto& f1 = effectChannels[1]->features;
+        const auto& dominant = (f1.loudness_norm > f0.loudness_norm) ? f1 : f0;
         currentPitch.store (dominant.f0_norm);
         currentRMS.store (dominant.loudness_norm);
     }
