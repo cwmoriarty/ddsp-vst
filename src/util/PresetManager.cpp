@@ -156,11 +156,10 @@ void PresetManager::addFactoryPresets()
         "Ethereal Vowels",
         "Vowels",
         { { "DryWet", 65.0f }, { "NoiseGain", 0.7f }, { "ReverbSize", 0.85f }, { "ReverbWet", 0.55f } }));
-    presets.push_back (makeFactoryPreset (
-        "Flute-Violin Morph",
-        "Flute",
-        { { "Morph", 50.0f }, { "DryWet", 90.0f }, { "ReverbSize", 0.5f }, { "ReverbWet", 0.25f } },
-        "Violin"));
+    const std::vector<std::pair<juce::String, float>> morphParams = {
+        { "Morph", 50.0f }, { "DryWet", 90.0f }, { "ReverbSize", 0.5f }, { "ReverbWet", 0.25f }
+    };
+    presets.push_back (makeFactoryPreset ("Flute-Violin Morph", "Flute", morphParams, "Violin"));
 #endif
 }
 
