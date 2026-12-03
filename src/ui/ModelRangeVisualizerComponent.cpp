@@ -190,6 +190,8 @@ void ModelRangeVisualizerComponent::drawBackground (juce::Graphics& g, const int
     const int noteLabelWidth = 24;
     const int noteLabelHeight = 12;
 
+    const auto opts = juce::FontOptions (kFont, 12.00f, juce::Font::plain).withKerningFactor (kKerningFactor);
+    const juce::Font noteFont (opts);
     const int yStart = kRoundedRectangleCornerSize / 2;
     const int yEnd = height - (kRoundedRectangleCornerSize / 2) - noteLabelHeight * 1.25f;
     for (int i = 0; i < kNumOctaves; ++i)
@@ -197,7 +199,7 @@ void ModelRangeVisualizerComponent::drawBackground (juce::Graphics& g, const int
         const float freq_C = kPitchRangeMin_Hz * std::pow (2.0f, (i));
         int xPos = (ddsp::normalizedPitch (freq_C)) * width + 1;
         g.drawLine (xPos, yStart, xPos, yEnd, 0.5f);
-        g.setFont (juce::Font ("Google Sans", 12.00f, juce::Font::plain).withExtraKerningFactor (kKerningFactor));
+        g.setFont (noteFont);
         g.drawText (noteLabelText + juce::String (octave++),
                     xPos - noteLabelWidth / 2,
                     yEnd + (noteLabelHeight * 0.25f),
